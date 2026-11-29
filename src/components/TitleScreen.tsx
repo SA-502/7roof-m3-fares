@@ -4,6 +4,7 @@ import {
   Crown,
   Edit3,
   Flame,
+  Globe,
   Grid3X3,
   Play,
   Timer,
@@ -18,6 +19,7 @@ import {
   QuestionCategory,
 } from '../types/game';
 import { CATEGORIES, QUESTIONS_BANK } from '../data/questionsBank';
+import { OnlineEntry } from '../online/OnlineEntry';
 
 interface TitleScreenProps {
   config: GameConfig;
@@ -51,9 +53,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
+  const [showOnline, setShowOnline] = useState(false);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
+      if (showOnline) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT')) {
         return;
@@ -65,7 +69,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [onStart]);
+  }, [onStart, showOnline]);
 
   const update = <K extends keyof GameConfig>(key: K, value: GameConfig[K]) => {
     onChangeConfig({ ...config, [key]: value });
@@ -303,6 +307,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <span>ابدأ المسابقة الآن</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => setShowOnline(true)}
+                className="w-full flex items-center justify-center gap-2.5 py-3 px-6 rounded-xl bg-sky-600 hover:bg-sky-500 active:scale-[0.99] text-white font-display font-black text-lg shadow-[0_10px_26px_rgba(2,132,199,0.3)] transition-all duration-150 cursor-pointer whitespace-nowrap"
+              >
+                <Globe className="w-5 h-5" />
+                <span>العب أونلاين مع أصحابك</span>
+              </button>
 
               <p className="text-xs text-slate-400 text-center">
                 Enter للبدء · A جرس الأخضر · L جرس البرتقالي · Esc الإيقاف والقواعد
@@ -549,6 +561,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
         </div>
       </main>
+      {showOnline && <OnlineEntry onClose={() => setShowOnline(false)} />}
     </div>
   );
 };

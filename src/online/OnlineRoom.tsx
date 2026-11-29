@@ -1,0 +1,822 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  Bell,
+  Check,
+  Copy,
+  Crown,
+  Home,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Share2,
+  Shuffle,
+  SkipForward,
+  Trophy,
+  Tv,
+  Volume2,
+  VolumeX,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { HexBoard } from '../components/HexBoard';
+import { CATEGORIES } from '../data/questionsBank';
+import { soundEngine } from '../utils/soundEngine';
+import type { Team } from '../types/game';
+import { ANSWER_SECONDS, TEAM_LABEL, type PlayerView, type RoomView, type Seat } from './protocol';
+import { savedName, useCountdown, useRoom } from './useRoom';
+
+type Actions = ReturnType<typeof useRoom>['actions'];
+
+const TEAM_TEXT: Record<Team, string> = { green: 'text-emerald-400', orange: 'text-orange-400' };
+const TEAM_BG: Record<Team, string> = { green: 'bg-emerald-600', orange: 'bg-orange-600' };
+const TEAM_BORDER: Record<Team, string> = { green: 'border-emerald-500/60', orange: 'border-orange-500/60' };
+/** «لـ + الفريق» is written «للفريق» in Arabic. */
+const FOR_TEAM: Record<Team, string> = { green: 'للفريق الأخضر', orange: 'للفريق البرتقالي' };
+
+function roomUrl(code: string) {
+  return `${window.location.origin}/r/${code}`;
+}
+
+export default function OnlineRoom({ code, display }: { code: string; display: boolean }) {
+  const { state, connection, needsName, fatal, toast, clockOffset, join, actions } = useRoom(code, display);
+  const [muted, setMuted] = useState(false);
+  const [showShare, setShowShare] = useState(false);
+
+  useSounds(state);
+
+  if (fatal) {
+    return (
+      <Shell code={code} connection={connection}>
+        <div className="max-w-md mx-auto mt-16 rounded-2xl bg-[#111B33] border border-slate-700 p-6 text-center space-y-4">
+          <p className="font-display font-black text-xl text-white">{fatal}</p>
+          <a href="/" className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-3 font-bold text-[#0B1221]">
+            <Home className="w-4 h-4" /> الرجوع للرئيسية
+          </a>
+        </div>
+      </Shell>
+    );
+  }
+
+  const header = (
+    <Header
+      code={code}
+      state={state}
+      connection={connection}
+      muted={muted}
+      onToggleMute={() => {
+        setMuted((m) => !m);
+        soundEngine.setMuted(!muted);
+      }}
+      onShare={() => setShowShare(true)}
+      display={display}
+    />
+  );
+
+  return (
+    <div className="min-h-[100dvh] bg-[#0B1221] text-slate-100 flex flex-col">
+      {header}
+      <main className="flex-1 min-h-0 flex flex-col">
+        {!state ? (
+          <div className="m-auto text-slate-400 font-bold">جاري الاتصال بالغرفة…</div>
+        ) : state.game ? (
+          <GameScreen state={state} actions={actions} clockOffset={clockOffset} display={display} />
+        ) : (
+          <Lobby state={state} actions={actions} display={display} />
+        )}
+      </main>
+
+      {needsName && !display && <NameModal onSubmit={join} />}
+      {showShare && <ShareModal code={code} onClose={() => setShowShare(false)} />}
+      {display && state?.game && <DisplayJoinBadge code={code} />}
+
+      {toast && (
+        <div className="fixed bottom-5 inset-x-0 z-[60] flex justify-center px-4 pointer-events-none">
+          <div className="rounded-xl bg-rose-600 text-white px-4 py-2.5 font-bold shadow-xl">{toast}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function Shell({ code, connection, children }: { code: string; connection: string; children: ReactNode }) {
+  return (
+    <div className="min-h-[100dvh] bg-[#0B1221] text-slate-100">
+      <div className="px-4 py-3 border-b border-slate-800 flex items-center gap-3">
+        <a href="/" className="font-display font-black text-lg">حروف مع فارس</a>
+        <span className="text-xs text-slate-500" dir="ltr">{code} · {connection}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Header({
+  code,
+  state,
+  connection,
+  muted,
+  onToggleMute,
+  onShare,
+  display,
+}: {
+  code: string;
+  state: RoomView | null;
+  connection: string;
+  muted: boolean;
+  onToggleMute: () => void;
+  onShare: () => void;
+  display: boolean;
+}) {
+  const g = state?.game;
+  return (
+    <header className="shrink-0 px-3 sm:px-5 py-2.5 border-b border-slate-800/80 bg-[#0D162B]/95 flex items-center gap-2 sm:gap-3 flex-wrap">
+      <a href="/" className="font-display font-black text-base sm:text-lg text-white hover:text-amber-300">
+        حروف مع فارس
+      </a>
+      <span className="rounded-lg bg-[#13203B] border border-slate-700 px-2 py-1 text-xs font-bold tracking-widest text-amber-300" dir="ltr">
+        {code}
+      </span>
+      <span
+        className={`inline-flex items-center gap-1 text-xs ${connection === 'online' ? 'text-emerald-400' : 'text-rose-400'}`}
+        title={connection === 'online' ? 'متصل' : 'غير متصل'}
+      >
+        {connection === 'online' ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+        <span className="hidden sm:inline">{connection === 'online' ? 'متصل' : 'جاري إعادة الاتصال…'}</span>
+      </span>
+
+      {g && (
+        <div className="flex items-center gap-2 mx-auto order-last sm:order-none w-full sm:w-auto justify-center">
+          <ScoreChip team="green" wins={g.scores.green} cells={g.cells.filter((c) => c.owner === 'green').length} />
+          <span className="text-[11px] text-amber-400 font-bold">جولة {g.round}</span>
+          <ScoreChip team="orange" wins={g.scores.orange} cells={g.cells.filter((c) => c.owner === 'orange').length} />
+        </div>
+      )}
+
+      <span className="flex-1 sm:hidden" />
+      <div className="flex items-center gap-1.5 ms-auto sm:ms-0">
+        {!display && (
+          <IconButton label="مشاركة الغرفة" onClick={onShare}>
+            <Share2 className="w-4 h-4" />
+          </IconButton>
+        )}
+        <IconButton label={muted ? 'تشغيل الصوت' : 'كتم الصوت'} onClick={onToggleMute}>
+          {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+        </IconButton>
+      </div>
+    </header>
+  );
+}
+
+function ScoreChip({ team, wins, cells }: { team: Team; wins: number; cells: number }) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <div className={`w-8 h-8 rounded-lg ${TEAM_BG[team]} text-white font-display font-black flex items-center justify-center`}>{wins}</div>
+      <div className="leading-tight">
+        <div className={`text-[11px] font-bold ${TEAM_TEXT[team]}`}>{team === 'green' ? '↕ الأخضر' : '↔ البرتقالي'}</div>
+        <div className="text-[10px] text-slate-400">{cells} خلية</div>
+      </div>
+    </div>
+  );
+}
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      className="w-9 h-9 rounded-xl bg-[#13203B] border border-slate-700 hover:border-amber-400 text-slate-200 flex items-center justify-center"
+    >
+      {children}
+    </button>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function NameModal({ onSubmit }: { onSubmit: (name: string) => Promise<string | null> }) {
+  const [name, setName] = useState(savedName());
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    setError(await onSubmit(name.trim()));
+    setBusy(false);
+  };
+  return (
+    <div className="fixed inset-0 z-50 bg-[#060B16]/85 flex items-start justify-center overflow-y-auto p-4">
+      <form onSubmit={submit} className="my-auto w-full max-w-sm rounded-2xl bg-[#111B33] border border-slate-700 p-6 space-y-4">
+        <h2 className="font-display font-black text-2xl text-white text-center">وش اسمك؟</h2>
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={20}
+          autoComplete="nickname"
+          placeholder="اسمك في اللعبة"
+          className="w-full rounded-xl bg-[#0B1221] border border-slate-600 focus:border-amber-400 outline-none px-4 py-3 text-lg text-white"
+        />
+        <button
+          type="submit"
+          disabled={busy || !name.trim()}
+          className="w-full rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 py-3 font-display font-black text-lg text-[#0B1221]"
+        >
+          دخول الغرفة
+        </button>
+        {error && <p className="text-center text-rose-400 font-bold text-sm">{error}</p>}
+      </form>
+    </div>
+  );
+}
+
+function SharePanel({ code, compact = false }: { code: string; compact?: boolean }) {
+  const url = roomUrl(code);
+  const [copied, setCopied] = useState(false);
+  const message = `تعال العب «حروف مع فارس» معي! ادخل الغرفة: ${url} — الرمز: ${code}`;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard blocked: the link is visible to copy by hand */
+    }
+  };
+  const nativeShare = () => {
+    if (navigator.share) navigator.share({ title: 'حروف مع فارس', text: message, url }).catch(() => {});
+    else copy();
+  };
+  return (
+    <div className={`rounded-2xl bg-[#111B33] border border-slate-700/80 p-4 sm:p-5 flex ${compact ? 'flex-col' : 'flex-col sm:flex-row'} gap-4 items-center`}>
+      <div className="flex-1 w-full space-y-3 min-w-0">
+        <div>
+          <h2 className="font-display font-black text-lg text-white">ادعُ أصحابك</h2>
+          <p className="text-sm text-slate-400">أرسل الرابط، أو خلهم يمسحون الباركود، أو يكتبون الرمز.</p>
+        </div>
+        <div className="text-center sm:text-start">
+          <div className="text-xs text-slate-400">رمز الغرفة</div>
+          <div className="font-display font-black text-4xl tracking-[0.25em] text-amber-300" dir="ltr">{code}</div>
+        </div>
+        <div className="flex items-center gap-2 rounded-xl bg-[#0B1221] border border-slate-700 p-1.5 ps-3">
+          <code className="flex-1 min-w-0 truncate text-xs text-slate-300" dir="ltr">{url}</code>
+          <button type="button" onClick={copy} className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-[#13203B] border border-slate-600 px-3 py-1.5 text-xs font-bold">
+            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? 'تم النسخ' : 'نسخ'}
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <a
+            href={`https://wa.me/?text=${encodeURIComponent(message)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#25D366] text-[#0B1221] px-4 py-2 text-sm font-bold"
+          >
+            واتساب
+          </a>
+          <button type="button" onClick={nativeShare} className="inline-flex items-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 px-4 py-2 text-sm font-bold">
+            <Share2 className="w-4 h-4" /> مشاركة…
+          </button>
+          <a
+            href={`/r/${code}?display=1`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 px-4 py-2 text-sm font-bold"
+            title="افتحها على تلفزيون أو لابتوب يشوفه الكل"
+          >
+            <Tv className="w-4 h-4" /> شاشة العرض
+          </a>
+        </div>
+      </div>
+      <img src={`/qr/${code}.svg`} alt="باركود الغرفة" className="w-44 h-44 sm:w-48 sm:h-48 rounded-xl bg-white p-2 shrink-0" />
+    </div>
+  );
+}
+
+function ShareModal({ code, onClose }: { code: string; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 bg-[#060B16]/85 flex items-start justify-center overflow-y-auto p-3" onClick={onClose}>
+      <div className="my-auto w-full max-w-2xl" onClick={(e) => e.stopPropagation()}>
+        <SharePanel code={code} />
+        <button type="button" onClick={onClose} className="mt-3 w-full rounded-xl bg-[#13203B] border border-slate-700 py-2.5 font-bold">
+          إغلاق
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function DisplayJoinBadge({ code }: { code: string }) {
+  return (
+    <div className="fixed bottom-3 left-3 z-40 rounded-2xl bg-white p-2 shadow-2xl flex items-center gap-2" dir="ltr">
+      <img src={`/qr/${code}.svg`} alt="" className="w-24 h-24" />
+      <div className="pe-2 text-[#0B1221]">
+        <div className="text-[11px] font-bold">ادخل الغرفة</div>
+        <div className="font-display font-black text-2xl tracking-widest">{code}</div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function Lobby({ state, actions, display }: { state: RoomView; actions: Actions; display: boolean }) {
+  const me = state.me;
+  const owner = !!me?.isOwner;
+  const host = state.settings.judging === 'host';
+  const presenter = state.players.find((p) => p.isOwner && host);
+  const green = state.players.filter((p) => p.seat === 'green');
+  const orange = state.players.filter((p) => p.seat === 'orange');
+  const spectators = state.players.filter((p) => p.seat === 'spectator' && p !== presenter);
+  const canStart = green.length > 0 && orange.length > 0;
+
+  return (
+    <div className="w-full max-w-5xl mx-auto px-3 sm:px-5 py-4 space-y-4">
+      <SharePanel code={state.code} compact={display} />
+
+      {host && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          <b>وضع المقدم:</b> {presenter ? presenter.name : 'صاحب الغرفة'} هو المقدم. يشوف الإجابة ويحكم صح أو غلط، واللاعبين يجاوبون بصوتهم.
+        </div>
+      )}
+
+      <div className="grid sm:grid-cols-2 gap-3">
+        <TeamColumn team="green" players={green} state={state} actions={actions} />
+        <TeamColumn team="orange" players={orange} state={state} actions={actions} />
+      </div>
+
+      {spectators.length > 0 && (
+        <div className="rounded-xl bg-[#111B33] border border-slate-700/70 p-3">
+          <div className="text-xs font-bold text-slate-400 mb-2">متفرجين</div>
+          <div className="flex flex-wrap gap-2">
+            {spectators.map((p) => (
+              <PlayerChip key={p.id} p={p} state={state} actions={actions} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {me && !me.isPresenter && me.seat !== 'spectator' && (
+        <div className="text-center">
+          <button type="button" onClick={() => actions.setSeat('spectator')} className="text-xs text-slate-400 underline">
+            أبي أتفرج بس
+          </button>
+        </div>
+      )}
+
+      {owner && !display ? (
+        <OwnerSettings state={state} actions={actions} canStart={canStart} />
+      ) : (
+        <div className="rounded-xl bg-[#111B33] border border-slate-700/70 p-4 text-center text-slate-300 font-bold">
+          بانتظار صاحب الغرفة يبدأ اللعبة…
+          <div className="text-xs font-normal text-slate-400 mt-1">
+            {host ? 'وضع المقدم' : 'وضع تلقائي (اختيارات)'} · لوحة {state.settings.boardSize}×{state.settings.boardSize} · {state.settings.answerSeconds} ثانية للإجابة
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TeamColumn({ team, players, state, actions }: { team: Team; players: PlayerView[]; state: RoomView; actions: Actions }) {
+  const me = state.me;
+  const canJoin = me && !me.isPresenter && me.seat !== team;
+  return (
+    <div className={`rounded-2xl bg-[#111B33] border ${TEAM_BORDER[team]} p-4`}>
+      <div className="flex items-center justify-between mb-3">
+        <h3 className={`font-display font-black text-lg ${TEAM_TEXT[team]}`}>
+          {team === 'green' ? '↕' : '↔'} {TEAM_LABEL[team]}
+        </h3>
+        <span className="text-xs text-slate-400">{players.length} لاعب</span>
+      </div>
+      <div className="flex flex-wrap gap-2 min-h-[36px]">
+        {players.length === 0 && <span className="text-sm text-slate-500">ما فيه أحد للحين</span>}
+        {players.map((p) => (
+          <PlayerChip key={p.id} p={p} state={state} actions={actions} />
+        ))}
+      </div>
+      {canJoin && (
+        <button
+          type="button"
+          onClick={() => actions.setSeat(team)}
+          className={`mt-3 w-full rounded-xl ${TEAM_BG[team]} hover:opacity-90 py-2 font-bold text-white text-sm`}
+        >
+          انضم {FOR_TEAM[team]}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function PlayerChip({ p, state, actions }: { p: PlayerView; state: RoomView; actions: Actions }) {
+  const me = state.me;
+  const ownerView = !!me?.isOwner && me.id !== p.id && !state.game;
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${
+        me?.id === p.id ? 'border-amber-400 bg-amber-400/10' : 'border-slate-600 bg-[#0B1221]'
+      } ${p.online ? '' : 'opacity-50'}`}
+    >
+      <span className={`w-2 h-2 rounded-full ${p.online ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+      {p.isOwner && <Crown className="w-3.5 h-3.5 text-amber-400" aria-label="صاحب الغرفة" />}
+      <span className="font-bold">{p.name}</span>
+      {p.correct > 0 && <span className="text-[11px] text-amber-300">✓{p.correct}</span>}
+      {ownerView && (
+        <>
+          <button type="button" title="اجعله صاحب الغرفة" onClick={() => actions.transferOwner(p.id)} className="text-slate-400 hover:text-amber-300">
+            <Crown className="w-3.5 h-3.5" />
+          </button>
+          <button type="button" title="إخراج من الغرفة" onClick={() => actions.kick(p.id)} className="text-slate-400 hover:text-rose-400">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </>
+      )}
+    </span>
+  );
+}
+
+function OwnerSettings({ state, actions, canStart }: { state: RoomView; actions: Actions; canStart: boolean }) {
+  const s = state.settings;
+  const option = (active: boolean) =>
+    `rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${
+      active ? 'border-amber-400 bg-amber-400/15 text-amber-200' : 'border-slate-600 bg-[#0B1221] text-slate-300 hover:border-slate-400'
+    }`;
+  return (
+    <div className="rounded-2xl bg-[#111B33] border border-slate-700/80 p-4 sm:p-5 space-y-4">
+      <h2 className="font-display font-black text-lg text-white">إعدادات الغرفة</h2>
+
+      <div className="space-y-2">
+        <div className="text-xs font-bold text-slate-400">طريقة الحكم</div>
+        <div className="grid sm:grid-cols-2 gap-2">
+          <button type="button" className={option(s.judging === 'auto') + ' text-start'} onClick={() => actions.updateSettings({ judging: 'auto' })}>
+            ⚡ تلقائي
+            <div className="text-xs font-normal text-slate-400 mt-0.5">اللي يضغط الجرس يختار من 4 خيارات والسيرفر يحكم. أنت تلعب مع فريقك.</div>
+          </button>
+          <button type="button" className={option(s.judging === 'host') + ' text-start'} onClick={() => actions.updateSettings({ judging: 'host' })}>
+            🎤 مع مقدم
+            <div className="text-xs font-normal text-slate-400 mt-0.5">أنت المقدم: تشوف الإجابة وتحكم صح أو غلط، واللاعبين يجاوبون بصوتهم.</div>
+          </button>
+        </div>
+      </div>
+
+      <div className="grid sm:grid-cols-3 gap-3">
+        <div className="space-y-2">
+          <div className="text-xs font-bold text-slate-400">مقاس اللوحة</div>
+          <div className="flex gap-2">
+            {([4, 5, 6] as const).map((n) => (
+              <button key={n} type="button" className={option(s.boardSize === n) + ' flex-1'} onClick={() => actions.updateSettings({ boardSize: n })}>
+                {n}×{n}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-2">
+          <div className="text-xs font-bold text-slate-400">وقت الإجابة</div>
+          <div className="flex gap-2">
+            {ANSWER_SECONDS.map((n) => (
+              <button key={n} type="button" className={option(s.answerSeconds === n) + ' flex-1'} onClick={() => actions.updateSettings({ answerSeconds: n })}>
+                {n}ث
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-2">
+          <label className="text-xs font-bold text-slate-400" htmlFor="category">تصنيف الأسئلة</label>
+          <select
+            id="category"
+            value={s.category}
+            onChange={(e) => actions.updateSettings({ category: e.target.value })}
+            className="w-full rounded-xl bg-[#0B1221] border border-slate-600 px-3 py-2 text-sm font-bold"
+          >
+            {CATEGORIES.map((c) => (
+              <option key={c.id} value={c.id}>{c.label}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="flex flex-col sm:flex-row gap-2">
+        <button
+          type="button"
+          onClick={() => actions.start()}
+          disabled={!canStart}
+          className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed py-3.5 font-display font-black text-lg text-[#0B1221]"
+        >
+          <Play className="w-5 h-5 fill-current" /> ابدأ اللعبة
+        </button>
+        <button
+          type="button"
+          onClick={() => actions.shuffleTeams()}
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#13203B] border border-slate-600 px-5 py-3 font-bold"
+        >
+          <Shuffle className="w-4 h-4" /> خلط الفرق
+        </button>
+      </div>
+      {!canStart && <p className="text-xs text-slate-400 text-center">لازم يكون في كل فريق لاعب واحد على الأقل.</p>}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function GameScreen({ state, actions, clockOffset, display }: { state: RoomView; actions: Actions; clockOffset: number; display: boolean }) {
+  const g = state.game!;
+  const me = state.me;
+  const q = g.question;
+  const canPick = !!me && g.phase === 'pick' && (me.isOwner || me.seat === g.turn);
+
+  let status: ReactNode;
+  if (g.phase === 'pick') {
+    status = canPick ? (
+      <span className="text-amber-300">اختر حرف من اللوحة</span>
+    ) : (
+      <span>
+        دور <b className={TEAM_TEXT[g.turn]}>{TEAM_LABEL[g.turn]}</b> يختار الحرف
+      </span>
+    );
+  } else if (g.phase === 'over' && g.winner) {
+    status = <span className={TEAM_TEXT[g.winner]}>فاز {TEAM_LABEL[g.winner]} بالجولة!</span>;
+  } else {
+    status = <span>سؤال حرف «{q?.letter}»</span>;
+  }
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+      <div className="flex-1 min-h-0 flex flex-col items-center px-2 sm:px-4 py-2 gap-2">
+        <div className="text-sm sm:text-base font-bold text-slate-200 text-center min-h-[24px]">{status}</div>
+        <div className={`w-full flex items-start justify-center ${display ? 'max-w-4xl' : 'max-w-2xl'}`}>
+          <HexBoard
+            cells={g.cells}
+            size={g.size}
+            greenTeamName={TEAM_LABEL.green}
+            orangeTeamName={TEAM_LABEL.orange}
+            selectedCellId={q && q.stage !== 'resolved' ? q.cellId : null}
+            winningPath={g.winningPath}
+            winner={g.winner}
+            editMode={false}
+            disabled={!canPick || display}
+            onCellClick={(cell) => {
+              if (cell.owner === 'neutral') actions.pick(cell.id);
+            }}
+          />
+        </div>
+        {!display && <ScoreList state={state} />}
+        {me?.isOwner && !display && g.phase !== 'over' && (
+          <button
+            type="button"
+            onClick={() => {
+              if (window.confirm('إنهاء الجولة والرجوع للوبي؟')) actions.toLobby();
+            }}
+            className={`text-xs text-slate-400 hover:text-rose-300 underline ${q ? 'mb-[60dvh] lg:mb-0' : ''}`}
+          >
+            إنهاء الجولة والرجوع للوبي
+          </button>
+        )}
+      </div>
+
+      {q && <QuestionPanel state={state} actions={actions} clockOffset={clockOffset} display={display} />}
+      {g.phase === 'over' && <RoundOver state={state} actions={actions} display={display} />}
+    </div>
+  );
+}
+
+function ScoreList({ state }: { state: RoomView }) {
+  const players = [...state.players].filter((p) => p.seat !== 'spectator').sort((a, b) => b.correct - a.correct);
+  if (players.length === 0) return null;
+  return (
+    <div className="w-full max-w-2xl flex flex-wrap justify-center gap-1.5 pb-2">
+      {players.map((p) => (
+        <span
+          key={p.id}
+          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs ${TEAM_BORDER[p.seat as Team]} ${p.online ? '' : 'opacity-50'}`}
+        >
+          <span className={`font-bold ${TEAM_TEXT[p.seat as Team]}`}>{p.name}</span>
+          <span className="text-amber-300">✓{p.correct}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomView; actions: Actions; clockOffset: number; display: boolean }) {
+  const g = state.game!;
+  const q = g.question!;
+  const me = state.me;
+  const seconds = useCountdown(q.stage === 'resolved' ? null : q.deadline, clockOffset);
+  const presenter = !!me?.isPresenter;
+  const owner = !!me?.isOwner;
+  const mySeat: Seat | null = me?.seat ?? null;
+  const auto = state.settings.judging === 'auto';
+
+  const iAnswer =
+    !!me &&
+    ((q.stage === 'answer' && q.answeringPlayerId === me.id) || (q.stage === 'steal' && mySeat === q.answeringTeam));
+  const canBuzz = !display && !!me && !presenter && (mySeat === 'green' || mySeat === 'orange') && q.stage === 'buzz';
+
+  let stageLine: ReactNode = null;
+  if (q.stage === 'buzz') stageLine = 'الجرس مفتوح! أول واحد يضغط يجاوب';
+  else if (q.stage === 'answer' && q.answeringTeam)
+    stageLine = (
+      <>
+        <b className={TEAM_TEXT[q.answeringTeam]}>{q.answeringName}</b> ({TEAM_LABEL[q.answeringTeam]}) يجاوب…
+      </>
+    );
+  else if (q.stage === 'steal' && q.answeringTeam)
+    stageLine = (
+      <>
+        فرصة <b className={TEAM_TEXT[q.answeringTeam]}>{TEAM_LABEL[q.answeringTeam]}</b> للسرقة!
+      </>
+    );
+
+  const result = q.result;
+  let resultLine: ReactNode = null;
+  if (q.stage === 'resolved' && result) {
+    resultLine = result.winner ? (
+      <div className={`rounded-xl px-4 py-3 font-bold text-center ${result.winner === 'green' ? 'bg-emerald-600/20 text-emerald-300' : 'bg-orange-600/20 text-orange-300'}`}>
+        ✓ {result.byName ? `${result.byName} جاوب صح` : 'إجابة صحيحة'} — الحرف {FOR_TEAM[result.winner]}
+      </div>
+    ) : (
+      <div className="rounded-xl px-4 py-3 font-bold text-center bg-slate-700/40 text-slate-200">
+        {result.reason === 'skipped' ? 'تم تخطي السؤال' : result.reason === 'timeout' ? 'انتهى الوقت' : 'ما أحد جاوب صح'} — ما أحد أخذ الحرف
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`fixed lg:static inset-x-0 bottom-0 z-30 lg:z-auto lg:w-[440px] lg:shrink-0 lg:border-s border-slate-800 bg-[#111B33] lg:bg-[#0D162B] border-t lg:border-t-0 rounded-t-3xl lg:rounded-none shadow-[0_-20px_50px_rgba(0,0,0,0.6)] lg:shadow-none max-h-[72dvh] lg:max-h-none overflow-y-auto`}
+    >
+      {seconds !== null && q.deadline !== null && (
+        <div className="h-1.5 bg-slate-800 rounded-t-3xl lg:rounded-none overflow-hidden">
+          <div
+            className={`h-full transition-all duration-300 ${seconds <= 5 ? 'bg-rose-500' : 'bg-amber-400'}`}
+            style={{ width: `${Math.min(100, (seconds / (q.stage === 'buzz' ? 30 : state.settings.answerSeconds)) * 100)}%` }}
+          />
+        </div>
+      )}
+      <div className="p-4 sm:p-5 space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="w-12 h-12 shrink-0 rounded-xl bg-amber-500 text-[#0B1221] font-display font-black text-2xl flex items-center justify-center">
+            {q.letter}
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="font-display font-black text-white">سؤال بحرف «{q.letter}»</div>
+            <div className="text-xs text-slate-400">{q.categoryLabel}</div>
+          </div>
+          {seconds !== null && (
+            <div className={`rounded-xl border px-3 py-1.5 font-display font-black text-xl tabular-nums ${seconds <= 5 ? 'border-rose-500 text-rose-400' : 'border-slate-600 text-amber-300'}`}>
+              {seconds}
+            </div>
+          )}
+        </div>
+
+        <p className={`font-display font-black text-white leading-relaxed text-center ${display ? 'text-3xl' : 'text-xl sm:text-2xl'}`}>{q.text}</p>
+
+        {stageLine && <div className="text-center text-sm sm:text-base text-slate-200">{stageLine}</div>}
+        {resultLine}
+
+        {(presenter || q.stage === 'resolved') && q.answer && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-center">
+            <div className="text-xs text-amber-200/80">الإجابة</div>
+            <div className="font-display font-black text-2xl text-amber-300">{q.answer}</div>
+            {presenter && q.hint && q.stage !== 'resolved' && <div className="text-xs text-slate-300 mt-1">تلميح: {q.hint}</div>}
+          </div>
+        )}
+
+        {canBuzz && (
+          <button
+            type="button"
+            onClick={() => actions.buzz()}
+            className={`w-full rounded-2xl ${mySeat === 'green' ? 'bg-emerald-500 hover:bg-emerald-400' : 'bg-orange-500 hover:bg-orange-400'} active:scale-[0.98] py-6 font-display font-black text-3xl text-white shadow-xl flex items-center justify-center gap-3`}
+          >
+            <Bell className="w-8 h-8" /> اضغط الجرس
+          </button>
+        )}
+
+        {auto && q.choices && q.stage !== 'buzz' && (
+          <div className="grid grid-cols-2 gap-2">
+            {q.choices.map((choice) => {
+              const eliminated = q.eliminated.includes(choice);
+              const isAnswer = q.stage === 'resolved' && choice === q.answer;
+              const clickable = iAnswer && !eliminated && q.stage !== 'resolved';
+              return (
+                <button
+                  key={choice}
+                  type="button"
+                  disabled={!clickable}
+                  onClick={() => actions.answer(choice)}
+                  className={`rounded-xl border px-3 py-3 font-bold text-base sm:text-lg transition-colors ${
+                    isAnswer
+                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                      : eliminated
+                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-300/70 line-through'
+                        : clickable
+                          ? 'border-amber-400 bg-[#13203B] hover:bg-amber-400/20 text-white'
+                          : 'border-slate-700 bg-[#0B1221] text-slate-400'
+                  }`}
+                >
+                  {choice}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {auto && iAnswer && q.stage !== 'resolved' && <p className="text-center text-amber-300 font-bold">دورك! اختر الإجابة الصحيحة</p>}
+
+        {presenter && (q.stage === 'answer' || q.stage === 'steal') && (
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => actions.judge(true)} className="rounded-xl bg-emerald-600 hover:bg-emerald-500 py-4 font-display font-black text-xl text-white inline-flex items-center justify-center gap-2">
+              <Check className="w-6 h-6" /> صح
+            </button>
+            <button type="button" onClick={() => actions.judge(false)} className="rounded-xl bg-rose-600 hover:bg-rose-500 py-4 font-display font-black text-xl text-white inline-flex items-center justify-center gap-2">
+              <X className="w-6 h-6" /> غلط
+            </button>
+          </div>
+        )}
+
+        {owner && !display && q.stage === 'buzz' && (
+          <div className="flex gap-2">
+            <button type="button" onClick={() => actions.swap()} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 py-2 text-sm font-bold">
+              <RefreshCw className="w-4 h-4" /> سؤال بديل
+            </button>
+            <button type="button" onClick={() => actions.skip()} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 py-2 text-sm font-bold">
+              <SkipForward className="w-4 h-4" /> تخطي
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RoundOver({ state, actions, display }: { state: RoomView; actions: Actions; display: boolean }) {
+  const g = state.game!;
+  const winner = g.winner;
+  const owner = !!state.me?.isOwner && !display;
+  if (!winner) return null;
+  const best = [...state.players].filter((p) => p.seat === winner).sort((a, b) => b.correct - a.correct)[0];
+  return (
+    <div className="fixed inset-0 z-40 bg-[#060B16]/80 flex items-start justify-center overflow-y-auto p-4">
+      <div className="my-auto w-full max-w-md rounded-2xl bg-[#111B33] border border-slate-700 p-6 text-center space-y-4 animate-modal-enter">
+        <div className={`mx-auto w-16 h-16 rounded-2xl flex items-center justify-center ${winner === 'green' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-orange-500/20 text-orange-400'}`}>
+          <Trophy className="w-8 h-8" />
+        </div>
+        <h2 className="font-display font-black text-3xl text-white">مبروك {FOR_TEAM[winner]}</h2>
+        <p className="text-slate-300">
+          النتيجة: <b className="text-emerald-400">{g.scores.green}</b> – <b className="text-orange-400">{g.scores.orange}</b>
+          {best && best.correct > 0 && (
+            <>
+              <br />
+              نجم الجولة: <b className="text-amber-300">{best.name}</b> ({best.correct} إجابات صحيحة)
+            </>
+          )}
+        </p>
+        {owner ? (
+          <div className="flex flex-col sm:flex-row gap-2">
+            <button type="button" onClick={() => actions.start()} className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 py-3 font-display font-black text-[#0B1221]">
+              <Play className="w-5 h-5 fill-current" /> جولة جديدة
+            </button>
+            <button type="button" onClick={() => actions.toLobby()} className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#13203B] border border-slate-600 py-3 font-bold">
+              <RotateCcw className="w-4 h-4" /> رجوع للوبي
+            </button>
+          </div>
+        ) : (
+          <p className="text-sm text-slate-400">بانتظار صاحب الغرفة يبدأ جولة جديدة…</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+/** Plays the same effects as local play when the shared state moves forward. */
+function useSounds(state: RoomView | null) {
+  const prev = useRef<string>('');
+  const key = useMemo(() => {
+    const g = state?.game;
+    if (!g) return 'lobby';
+    const q = g.question;
+    return [g.round, g.phase, q?.cellId ?? '', q?.stage ?? '', q?.answeringTeam ?? '', q?.eliminated.length ?? 0, q?.result?.winner ?? ''].join('|');
+  }, [state]);
+
+  useEffect(() => {
+    const before = prev.current;
+    prev.current = key;
+    if (!before || before === key) return;
+    const g = state?.game;
+    const q = g?.question;
+    if (!g) return;
+    if (g.phase === 'over') return soundEngine.playVictory();
+    if (!q) return;
+    if (q.stage === 'buzz') return soundEngine.playHexClick();
+    if (q.stage === 'answer' && q.answeringTeam) return soundEngine.playBuzzer(q.answeringTeam);
+    if (q.stage === 'steal') return soundEngine.playSteal();
+    if (q.stage === 'resolved') return q.result?.winner ? soundEngine.playCorrect() : soundEngine.playWrong();
+  }, [key, state]);
+}

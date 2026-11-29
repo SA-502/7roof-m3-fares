@@ -1,8 +1,14 @@
 import 'dotenv/config';
 import express from 'express';
+import { createServer as createHttpServer } from 'http';
 import path from 'path';
+import QRCode from 'qrcode';
+import { Server as SocketServer } from 'socket.io';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { normalizeRoomCode, ROOM_CODE_PATTERN } from './src/online/protocol';
+import * as Rooms from './server/online/rooms';
+import { attachOnlineRooms } from './server/online/sockets';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -290,6 +296,52 @@ async function createServer() {
     }
   );
 
+  // ===== Online rooms =====
+  const roomCreates = new Map<string, number[]>();
+  app.post('/api/rooms', (req, res) => {
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    const recent = (roomCreates.get(ip) ?? []).filter((t) => now - t < 60_000);
+    recent.push(now);
+    roomCreates.set(ip, recent);
+    if (roomCreates.size > 5000) roomCreates.clear();
+    if (recent.length > 10) {
+      res.status(429).json({ error: 'محاولات كثيرة، انتظر دقيقة' });
+      return;
+    }
+    const room = Rooms.createRoom();
+    if (!room) {
+      res.status(503).json({ error: 'السيرفر مزدحم، حاول بعد شوي' });
+      return;
+    }
+    res.json({ code: room.code });
+  });
+
+  app.get('/api/rooms/:code', (req, res) => {
+    const exists = !!Rooms.getRoom(normalizeRoomCode(req.params.code));
+    res.status(exists ? 200 : 404).json({ exists });
+  });
+
+  app.get('/qr/:code.svg', async (req, res) => {
+    const code = normalizeRoomCode(req.params.code);
+    if (!ROOM_CODE_PATTERN.test(code)) {
+      res.status(400).end();
+      return;
+    }
+    const url = `${req.protocol}://${req.get('host')}/r/${code}`;
+    const svg = await QRCode.toString(url, {
+      type: 'svg',
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#0B1221', light: '#ffffff' },
+    });
+    res.type('image/svg+xml').set('Cache-Control', 'public, max-age=86400').send(svg);
+  });
+
+  app.get('/health', (_req, res) => {
+    res.json({ ok: true, rooms: Rooms.rooms.size });
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -299,14 +351,21 @@ async function createServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    // Hashed bundles can be cached forever; index.html must always be fresh so updates show up.
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { immutable: true, maxAge: '1y' }));
+    app.use(express.static(distPath, { index: false, maxAge: '1h' }));
     app.get('*', (_req, res) => {
+      res.set('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
+  const httpServer = createHttpServer(app);
+  const io = new SocketServer(httpServer, { pingInterval: 20_000, pingTimeout: 25_000, maxHttpBufferSize: 16_000 });
+  attachOnlineRooms(io);
+
   const port = Number(process.env.PORT) || 3000;
-  app.listen(port, '0.0.0.0', () => {
+  httpServer.listen(port, '0.0.0.0', () => {
     console.log(`Huroof ma'a Fares server running on http://0.0.0.0:${port}`);
   });
 }
