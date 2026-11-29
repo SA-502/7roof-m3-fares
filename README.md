@@ -39,6 +39,11 @@ npm start
 
 ## النشر على Hostinger
 
+### المنشور حالياً: Hostinger VPS (Docker Manager)
+اللعبة تعمل على الـ VPS كمشروع Docker باسم `huroof` بجانب بقية المشاريع، وتستخدم Traefik الموجود للـ HTTPS. الإعدادات في `deploy/vps-docker-compose.yml`.
+- **للتحديث:** ادفع التعديلات إلى الفرع المنشور، ثم أعد تشغيل مشروع `huroof` من hPanel ← VPS ← Docker Manager. الحاوية تسحب آخر نسخة وتبنيها تلقائياً.
+- **لتفعيل أسئلة الذكاء الاصطناعي:** أضف `GEMINI_API_KEY` في متغيرات بيئة المشروع نفسه ثم أعد تشغيله.
+
 ### الخيار أ: تطبيق Node.js (مع توليد الأسئلة بالذكاء الاصطناعي)
 يحتاج خطة تدعم Node.js (Business أو Cloud أو VPS).
 - **أمر البناء:** `npm run build`

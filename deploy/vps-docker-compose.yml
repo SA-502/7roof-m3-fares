@@ -1,0 +1,50 @@
+# حروف مع فارس on the Hostinger VPS (Docker Manager project "huroof").
+# Uses the VPS's existing Traefik (n8n project) for HTTPS, like the other projects there.
+# On every start the container pulls the latest code from GitHub and rebuilds,
+# so restarting the project in hPanel = deploying the latest push.
+#
+# Project environment (set in hPanel → VPS → Docker Manager → huroof):
+#   HF_REPO=https://github.com/SA-502/7roof-m3-fares.git
+#   HF_BRANCH=<branch to serve>
+#   HF_HOST=<domain or subdomain pointing at the VPS>
+#   AI_DAILY_LIMIT=300            (optional)
+#   GEMINI_API_KEY=...            (optional; enables AI-generated questions)
+services:
+  web:
+    image: node:22-alpine
+    container_name: huroof-web
+    restart: always
+    command:
+      - sh
+      - -c
+      - >
+        apk add --no-cache git >/dev/null &&
+        rm -rf /srv/app &&
+        git clone --depth 1 --branch "$$HF_BRANCH" "$$HF_REPO" /srv/app &&
+        cd /srv/app &&
+        npm ci --include=dev --no-audit --no-fund &&
+        npm run build &&
+        exec node server.js
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - HF_REPO=${HF_REPO}
+      - HF_BRANCH=${HF_BRANCH}
+      - AI_DAILY_LIMIT=${AI_DAILY_LIMIT:-300}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    networks:
+      - n8n_default
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=n8n_default
+      - traefik.http.services.huroof.loadbalancer.server.port=3000
+      - traefik.http.routers.huroof.rule=Host(`${HF_HOST}`)
+      - traefik.http.routers.huroof.entrypoints=web,websecure
+      - traefik.http.routers.huroof.tls=true
+      - traefik.http.routers.huroof.tls.certresolver=mytlschallenge
+      - traefik.http.routers.huroof.middlewares=huroof-gzip@docker
+      - traefik.http.middlewares.huroof-gzip.compress=true
+
+networks:
+  n8n_default:
+    external: true
