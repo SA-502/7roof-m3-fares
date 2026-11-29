@@ -509,12 +509,10 @@ function HowToPlay({ judging, open = false }: { judging: RoomView['settings']['j
           فريقين: <b className="text-emerald-400">الأخضر</b> يوصّل اللوحة من فوق لتحت ↕، و<b className="text-orange-400">البرتقالي</b> من اليمين لليسار ↔.
         </li>
         <li>الفريق اللي عليه الدور يختار حرف من اللوحة، ويطلع سؤال جوابه يبدأ بهالحرف.</li>
-        <li>
-          الجرس يبقى مقفول كم ثانية عشان الكل يقرأ. <b className="text-rose-300">اللي يضغط قبل يفتح ينحرم من السؤال.</b>
-        </li>
+        <li>الجرس يبقى مقفول كم ثانية عشان الكل يقرأ السؤال، وبعدها يفتح للكل.</li>
         <li>
           أول واحد يضغط <b>الجرس</b> يجاوب{' '}
-          {judging === 'auto' ? 'ويختار من 4 خيارات على جواله.' : 'بصوته، والمقدم يحكم صح أو غلط.'}
+          {judging === 'auto' ? 'ويكتب الإجابة على جواله (ما يضر لو نسي «ال» أو الهمزة).' : 'بصوته، والمقدم يحكم صح أو غلط.'}
         </li>
         <li>إذا غلط أو خلص وقته، ياخذ الفريق الثاني فرصة يسرق الحرف.</li>
         <li>اللي يجاوب صح ياخذ الحرف بلون فريقه، ويختار الحرف اللي بعده.</li>
@@ -596,7 +594,7 @@ function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }
         <div className="grid sm:grid-cols-2 gap-2">
           <button type="button" className={option(s.judging === 'auto') + ' text-start'} onClick={() => actions.updateSettings({ judging: 'auto' })}>
             ⚡ تلقائي
-            <div className="text-xs font-normal text-slate-400 mt-0.5">اللي يضغط الجرس يختار من 4 خيارات والسيرفر يحكم. أنت تلعب مع فريقك.</div>
+            <div className="text-xs font-normal text-slate-400 mt-0.5">اللي يضغط الجرس يكتب الإجابة والسيرفر يصححها. أنت تلعب مع فريقك.</div>
           </button>
           <button type="button" className={option(s.judging === 'host') + ' text-start'} onClick={() => actions.updateSettings({ judging: 'host' })}>
             🎤 مع مقدم
@@ -748,7 +746,6 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
   const seconds = useCountdown(q.stage === 'resolved' ? null : q.deadline, clockOffset);
   const openIn = useCountdown(q.stage === 'buzz' ? q.buzzOpensAt : null, clockOffset);
   const reading = q.stage === 'buzz' && openIn !== null && openIn > 0;
-  const lockedOutMe = !!me && q.lockedOut.includes(me.id);
   const wasReading = useRef(reading);
   useEffect(() => {
     if (wasReading.current && !reading && q.stage === 'buzz') soundEngine.playTick(true);
@@ -765,7 +762,8 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
   const canBuzz = !display && !!me && !presenter && (mySeat === 'green' || mySeat === 'orange') && q.stage === 'buzz';
 
   let stageLine: ReactNode = null;
-  if (q.stage === 'buzz')
+  if (q.stage === 'buzz' && reading && canBuzz) stageLine = null; // the buzzer box already shows the countdown
+  else if (q.stage === 'buzz')
     stageLine = reading ? (
       <span className="text-sky-300 font-bold">📖 اقرأ السؤال… الجرس يفتح بعد {openIn}</span>
     ) : (
@@ -840,21 +838,11 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
         )}
 
         {canBuzz &&
-          (lockedOutMe ? (
-            <div className="w-full rounded-2xl border border-rose-500/60 bg-rose-500/10 py-5 text-center font-display font-black text-lg text-rose-300">
-              🚫 ضغطت قبل يفتح الجرس
-              <div className="text-sm font-bold text-rose-200/80 mt-1">انحرمت من هالسؤال. اصبر السؤال الجاي!</div>
+          (reading ? (
+            <div className="w-full rounded-2xl bg-slate-700/70 border-2 border-dashed border-slate-500 py-5 font-display font-black text-2xl text-slate-300 flex flex-col items-center justify-center gap-1 select-none">
+              <span>📖 اقرأ السؤال…</span>
+              <span className="text-base text-sky-300">الجرس يفتح بعد {openIn}</span>
             </div>
-          ) : reading ? (
-            // Still clickable on purpose: pressing now is a false start and the server locks the player out.
-            <button
-              type="button"
-              onClick={() => actions.buzz()}
-              className="w-full rounded-2xl bg-slate-700 border-2 border-dashed border-slate-500 py-5 font-display font-black text-2xl text-slate-300 flex flex-col items-center justify-center gap-1"
-            >
-              <span>⏳ انتظر… {openIn}</span>
-              <span className="text-xs font-bold text-amber-300">لا تضغط قبل يفتح! اللي يستعجل ينحرم من السؤال</span>
-            </button>
           ) : (
             <button
               type="button"
@@ -865,35 +853,24 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
             </button>
           ))}
 
-        {auto && q.choices && (
-          <div className="grid grid-cols-2 gap-2">
-            {q.choices.map((choice) => {
-              const eliminated = q.eliminated.includes(choice);
-              const isAnswer = q.stage === 'resolved' && choice === q.answer;
-              const clickable = iAnswer && !eliminated && q.stage !== 'resolved';
-              return (
-                <button
-                  key={choice}
-                  type="button"
-                  disabled={!clickable}
-                  onClick={() => actions.answer(choice)}
-                  className={`rounded-xl border px-3 py-3 font-bold text-base sm:text-lg transition-colors ${
-                    isAnswer
-                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                      : eliminated
-                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-300/70 line-through'
-                        : clickable
-                          ? 'border-amber-400 bg-[#13203B] hover:bg-amber-400/20 text-white'
-                          : 'border-slate-700 bg-[#0B1221] text-slate-400'
-                  }`}
-                >
-                  {choice}
-                </button>
-              );
-            })}
+        {auto && iAnswer && q.stage !== 'resolved' && (
+          <AnswerBox key={`${q.cellId}-${q.stage}`} onSubmit={actions.answer} stealing={q.stage === 'steal'} />
+        )}
+        {auto && !iAnswer && (q.stage === 'answer' || q.stage === 'steal') && (
+          <p className="text-center text-slate-400 text-sm">✍️ ينتظرون الإجابة…</p>
+        )}
+
+        {q.wrongGuesses.length > 0 && (
+          <div className="space-y-1.5">
+            {q.wrongGuesses.map((w, i) => (
+              <div key={i} className="flex items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-sm">
+                <span className={`font-bold ${TEAM_TEXT[w.team]}`}>{w.name}</span>
+                <span className="text-rose-200 line-through decoration-rose-400/70 truncate">{w.text}</span>
+                <span className="text-rose-400 font-black">✗</span>
+              </div>
+            ))}
           </div>
         )}
-        {auto && iAnswer && q.stage !== 'resolved' && <p className="text-center text-amber-300 font-bold">دورك! اختر الإجابة الصحيحة</p>}
 
         {presenter && (q.stage === 'answer' || q.stage === 'steal') && (
           <div className="grid grid-cols-2 gap-2">
@@ -918,6 +895,45 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
         )}
       </div>
     </div>
+  );
+}
+
+/** Typed answer for auto mode. Spelling is forgiven on the server («ال», hamza, ة/ه, one-letter typos). */
+function AnswerBox({ onSubmit, stealing }: { onSubmit: (text: string) => Promise<boolean>; stealing: boolean }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    const ok = await onSubmit(text.trim());
+    if (!ok) setBusy(false);
+  };
+  return (
+    <form onSubmit={submit} className="space-y-2">
+      <p className="text-center text-amber-300 font-display font-black text-lg">
+        {stealing ? '⚡ فرصة فريقك! اكتب الإجابة' : '✍️ دورك! اكتب الإجابة'}
+      </p>
+      <div className="flex gap-2">
+        <input
+          autoFocus
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          maxLength={60}
+          enterKeyHint="send"
+          autoComplete="off"
+          placeholder="اكتب جوابك هنا"
+          className="flex-1 min-w-0 rounded-xl bg-[#0B1221] border-2 border-amber-400 outline-none px-4 py-3 text-lg font-bold text-white"
+        />
+        <button
+          type="submit"
+          disabled={busy || !text.trim()}
+          className="shrink-0 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 px-5 font-display font-black text-lg text-[#0B1221]"
+        >
+          جاوب
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -969,7 +985,7 @@ function useSounds(state: RoomView | null) {
     const g = state?.game;
     if (!g) return 'lobby';
     const q = g.question;
-    return [g.round, g.phase, q?.cellId ?? '', q?.stage ?? '', q?.answeringTeam ?? '', q?.eliminated.length ?? 0, q?.result?.winner ?? ''].join('|');
+    return [g.round, g.phase, q?.cellId ?? '', q?.stage ?? '', q?.answeringTeam ?? '', q?.wrongGuesses.length ?? 0, q?.result?.winner ?? ''].join('|');
   }, [state]);
 
   useEffect(() => {

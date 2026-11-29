@@ -4,7 +4,7 @@
  */
 import type { BoardSize, HexCell, QuestionCategory, Team } from '../types/game';
 
-/** host: the room owner is the presenter and judges answers. auto: players pick from 4 choices and the server judges. */
+/** host: the room owner is the presenter and judges answers. auto: the buzzing player types the answer and the server checks it. */
 export type Judging = 'host' | 'auto';
 export type Seat = Team | 'spectator';
 
@@ -41,25 +41,28 @@ export interface QuestionResult {
   reason: 'correct' | 'wrong' | 'timeout' | 'skipped';
 }
 
+export interface WrongGuess {
+  name: string;
+  team: Team;
+  text: string;
+}
+
 export interface QuestionView {
   cellId: string;
   letter: string;
   text: string;
   categoryLabel: string;
   stage: QuestionStage;
-  /** Auto mode only. Same order for everyone. */
-  choices: string[] | null;
-  eliminated: string[];
+  /** Auto mode: answers typed so far that were wrong, shown to everyone. */
+  wrongGuesses: WrongGuess[];
   answeringTeam: Team | null;
   /** Set in the answer stage; null in steal (any player of the stealing team may answer). */
   answeringPlayerId: string | null;
   answeringName: string | null;
   /** Server clock (ms). */
   deadline: number | null;
-  /** Server clock (ms) when the buzzer unlocks; pressing earlier is a false start. */
+  /** Server clock (ms) when the buzzer unlocks (reading time before it). */
   buzzOpensAt: number;
-  /** Player ids locked out of this question for pressing too early. */
-  lockedOut: string[];
   /** Visible to the presenter at all times, to everyone once resolved. */
   answer: string | null;
   hint: string | null;

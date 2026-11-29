@@ -1267,7 +1267,33 @@ export function isArabicAnswerMatch(userInput: string, correctAnswer: string): b
     return true;
   }
 
+  // One wrong, missing or extra letter is forgiven on answers of 5+ letters (phone typing).
+  if (correctNoAl.length >= 5 && editDistanceAtMost1(userNoAl, correctNoAl)) return true;
+
   return false;
+}
+
+function editDistanceAtMost1(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i++;
+      j++;
+      continue;
+    }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++;
+    else if (b.length > a.length) j++;
+    else {
+      i++;
+      j++;
+    }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
 }
 
 /**

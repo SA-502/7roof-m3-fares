@@ -2,23 +2,23 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as G from '../server/online/game';
 import * as R from '../server/online/rooms';
+import { isArabicAnswerMatch } from '../src/data/questionsBank';
 
 const opts = (judging: 'auto' | 'host' = 'auto'): G.GameOptions => ({ judging, answerSeconds: 15, category: 'all', size: 5 });
 const player = (id: string, seat: 'green' | 'orange'): G.Contestant => ({ id, name: id, seat, correct: 0 });
 const firstNeutral = (g: G.Game) => g.cells.find((c) => c.owner === 'neutral')!.id;
 /** Server time at which the buzzer has opened for the current question. */
 const open = (g: G.Game, extra = 0) => g.q!.buzzOpensAt + extra;
-const wrongChoice = (g: G.Game) => g.q!.choices.find((c) => c !== g.q!.question.answer)!;
+const rightAnswer = (g: G.Game) => g.q!.question.answer;
 
-test('auto: first buzz answers correctly and wins the letter; winner picks next', () => {
+test('auto: first buzz types the right answer and wins the letter; winner picks next', () => {
   const g = G.newGame(opts());
   const a = player('a', 'green');
   const cellId = firstNeutral(g);
   assert.deepEqual(G.pickCell(g, cellId, 0), { ok: true });
-  assert.equal(g.q!.choices.length, 4);
   assert.deepEqual(G.buzz(g, a, open(g)), { ok: true });
   assert.ok('error' in G.buzz(g, player('b', 'orange'), open(g, 1)), 'second buzz is locked out');
-  assert.deepEqual(G.answer(g, a, g.q!.question.answer, open(g, 2)), { ok: true });
+  assert.deepEqual(G.answer(g, a, rightAnswer(g), open(g, 2)), { ok: true });
   assert.equal(g.q!.stage, 'resolved');
   assert.equal(g.cells.find((c) => c.id === cellId)!.owner, 'green');
   assert.equal(a.correct, 1);
@@ -27,22 +27,51 @@ test('auto: first buzz answers correctly and wins the letter; winner picks next'
   assert.equal(g.turn, 'green');
 });
 
-test('auto: wrong answer passes to the other team, who can steal', () => {
+test('auto: a wrong typed answer is shown to everyone and the other team can steal', () => {
   const g = G.newGame(opts());
   const a = player('a', 'green');
   const b = player('b', 'orange');
   const b2 = player('b2', 'orange');
   G.pickCell(g, firstNeutral(g), 0);
   G.buzz(g, a, open(g));
-  assert.ok('error' in G.answer(g, b, g.q!.question.answer, open(g, 1)), 'only the buzzing player answers first');
-  G.answer(g, a, wrongChoice(g), open(g, 1));
+  assert.ok('error' in G.answer(g, b, rightAnswer(g), open(g, 1)), 'only the buzzing player answers first');
+  assert.ok('error' in G.answer(g, a, '   ', open(g, 1)), 'empty answer is rejected without using the turn');
+  G.answer(g, a, 'كلام غلط تماماً', open(g, 1));
   assert.equal(g.q!.stage, 'steal');
   assert.equal(g.q!.answeringTeam, 'orange');
-  assert.ok('error' in G.answer(g, b2, g.q!.eliminated[0], open(g, 2)), 'eliminated choice is rejected');
-  assert.ok('error' in G.answer(g, a, g.q!.question.answer, open(g, 2)), 'green cannot answer during the steal');
-  G.answer(g, b2, g.q!.question.answer, open(g, 2));
+  const view = G.viewOf(g, { seesAnswer: false })!.question!;
+  assert.deepEqual(view.wrongGuesses, [{ name: 'a', team: 'green', text: 'كلام غلط تماماً' }]);
+  assert.equal(view.answer, null, 'the right answer stays hidden until resolved');
+  assert.ok('error' in G.answer(g, a, rightAnswer(g), open(g, 2)), 'green cannot answer during the steal');
+  G.answer(g, b2, rightAnswer(g), open(g, 2));
   assert.equal(g.q!.result!.winner, 'orange');
   assert.equal(g.q!.result!.byName, 'b2');
+});
+
+test('reading time: the buzzer opens after 3-6s; early presses are ignored, no punishment', () => {
+  const g = G.newGame(opts());
+  const eager = player('eager', 'orange');
+  G.pickCell(g, firstNeutral(g), 0);
+  const opensAt = g.q!.buzzOpensAt;
+  assert.ok(opensAt >= 3_000 && opensAt <= 6_000);
+  for (let t = 0; t < opensAt - G.BUZZ_OPEN_GRACE_MS; t += 100) {
+    assert.ok('error' in G.buzz(g, eager, t), 'locked while reading');
+  }
+  assert.equal(g.q!.stage, 'buzz');
+  assert.deepEqual(G.buzz(g, eager, opensAt), { ok: true }, 'the same player can buzz once it opens');
+});
+
+test('answer matching forgives ال, hamza, taa marbuta and a one-letter typo', () => {
+  assert.ok(isArabicAnswerMatch('الاحساء', 'الأحساء'));
+  assert.ok(isArabicAnswerMatch('احساء', 'الأحساء'));
+  assert.ok(isArabicAnswerMatch('بوصله', 'بوصلة'));
+  assert.ok(isArabicAnswerMatch('زرافه', 'زرافة'));
+  assert.ok(isArabicAnswerMatch('تلسكب', 'تلسكوب'), 'missing letter');
+  assert.ok(isArabicAnswerMatch('ديناصوز', 'ديناصور'), 'one wrong letter');
+  assert.ok(isArabicAnswerMatch('عمر', 'عمر بن الخطاب'));
+  assert.ok(!isArabicAnswerMatch('ثوم', 'ثور'), 'short answers must be exact');
+  assert.ok(!isArabicAnswerMatch('كرة', 'كرة السلة'), 'generic first word is not enough');
+  assert.ok(!isArabicAnswerMatch('تلفون', 'تلسكوب'));
 });
 
 test('timeouts: nobody buzzes, or both teams run out of time', () => {
@@ -65,14 +94,14 @@ test('timeouts: nobody buzzes, or both teams run out of time', () => {
   assert.equal(g.q!.result!.winner, null);
 });
 
-test('host mode: presenter judges; players cannot pick choices', () => {
+test('host mode: presenter judges; players cannot submit answers', () => {
   const g = G.newGame(opts('host'));
   const a = player('a', 'green');
   G.pickCell(g, firstNeutral(g), 0);
   assert.equal(G.viewOf(g, { seesAnswer: false })!.question!.answer, null, 'players do not see the answer');
-  assert.equal(G.viewOf(g, { seesAnswer: true })!.question!.answer, g.q!.question.answer, 'presenter sees it');
+  assert.equal(G.viewOf(g, { seesAnswer: true })!.question!.answer, rightAnswer(g), 'presenter sees it');
   G.buzz(g, a, open(g));
-  assert.ok('error' in G.answer(g, a, g.q!.question.answer, open(g, 1)));
+  assert.ok('error' in G.answer(g, a, rightAnswer(g), open(g, 1)));
   G.judge(g, false, a, open(g, 1));
   assert.equal(g.q!.stage, 'steal');
   G.judge(g, true, null, open(g, 2));
@@ -81,13 +110,12 @@ test('host mode: presenter judges; players cannot pick choices', () => {
 
 test('a connected path ends the round and counts the win', () => {
   const g = G.newGame(opts());
-  // Give green column 0 except the last row, then win the last cell through play.
   g.cells = g.cells.map((c) => (c.col === 0 && c.row < 4 ? { ...c, owner: 'green' } : c));
   const target = g.cells.find((c) => c.col === 0 && c.row === 4)!.id;
   const a = player('a', 'green');
   G.pickCell(g, target, 0);
   G.buzz(g, a, open(g));
-  G.answer(g, a, g.q!.question.answer, open(g, 1));
+  G.answer(g, a, rightAnswer(g), open(g, 1));
   assert.equal(g.winner, 'green');
   assert.equal(g.scores.green, 1);
   G.tick(g, open(g, 1) + G.RESULT_PAUSE_MS);
@@ -117,43 +145,6 @@ test('rooms: owner, balanced teams, presenter seat, start rules', () => {
   assert.ok('error' in R.startGame(room), 'needs a player on each team besides the presenter');
   R.joinRoom(room, null, 'نورة');
   assert.deepEqual(R.startGame(room), { ok: true });
-  const view = R.viewFor(room, p1);
-  assert.equal(view.me!.isPresenter, true);
+  assert.equal(R.viewFor(room, p1).me!.isPresenter, true);
   R.rooms.delete(room.code);
-});
-
-test('anti-spam: buzzer is locked while reading; pressing early locks you out', () => {
-  const g = G.newGame(opts());
-  const spammer = player('spam', 'orange');
-  const reader = player('reader', 'green');
-  const laggy = player('laggy', 'green');
-  G.pickCell(g, firstNeutral(g), 0);
-  assert.ok(g.q!.buzzOpensAt >= 3_000 && g.q!.buzzOpensAt <= 6_000, 'reading time between 3 and 6 seconds');
-  assert.equal(G.viewOf(g, { seesAnswer: false })!.question!.choices!.length, 4, 'choices visible to everyone while reading');
-
-  const early = G.buzz(g, spammer, 500);
-  assert.ok('error' in early && early.changed, 'false start is rejected and broadcast');
-  assert.deepEqual(g.q!.lockedOut, ['spam']);
-  assert.equal(g.q!.stage, 'buzz', 'a false start does not take the question');
-
-  const lag = G.buzz(g, laggy, g.q!.buzzOpensAt - 100);
-  assert.ok('error' in lag && !lag.changed, 'a press just before opening is ignored, not punished');
-  assert.ok(!g.q!.lockedOut.includes('laggy'));
-
-  assert.ok('error' in G.buzz(g, spammer, open(g, 10)), 'locked-out player stays out after opening');
-  assert.deepEqual(G.buzz(g, reader, open(g, 20)), { ok: true });
-  assert.equal(g.q!.answeringPlayerId, 'reader');
-
-  G.answer(g, reader, wrongChoice(g), open(g, 30));
-  assert.equal(g.q!.stage, 'steal');
-  assert.deepEqual(G.answer(g, spammer, g.q!.question.answer, open(g, 40)), { ok: true }, 'lockout only covers the buzzer, the team can still steal');
-});
-
-test('a new question clears the lockout', () => {
-  const g = G.newGame(opts());
-  const spammer = player('spam', 'orange');
-  G.pickCell(g, firstNeutral(g), 0);
-  G.buzz(g, spammer, 1);
-  G.swapQuestion(g, 2);
-  assert.deepEqual(g.q!.lockedOut, []);
 });

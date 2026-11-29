@@ -7,10 +7,7 @@ import * as G from './game';
 import * as R from './rooms';
 
 type Ack = (res: unknown) => void;
-type Outcome = { ok: true } | { error: string; changed?: boolean } | void;
-
-/** Max events one connection may send per second; extra presses are dropped silently. */
-const MAX_EVENTS_PER_SECOND = 8;
+type Outcome = { ok: true } | { error: string } | void;
 
 interface SocketData {
   code?: string;
@@ -50,17 +47,6 @@ export function attachOnlineRooms(io: Server) {
 
   io.on('connection', (socket: Socket) => {
     const data = () => socket.data as SocketData;
-    let windowStart = 0;
-    let windowCount = 0;
-    const flooding = () => {
-      const now = Date.now();
-      if (now - windowStart >= 1000) {
-        windowStart = now;
-        windowCount = 0;
-      }
-      windowCount += 1;
-      return windowCount > MAX_EVENTS_PER_SECOND;
-    };
     const ctx = () => {
       const room = R.getRoom(data().code);
       const player = room && data().token ? room.players.get(data().token!) : undefined;
@@ -73,15 +59,11 @@ export function attachOnlineRooms(io: Server) {
     /** Register an action that needs a joined player. */
     const on = (event: string, fn: (room: R.Room, player: R.Player, payload: Record<string, unknown>) => Outcome) => {
       socket.on(event, (payload: unknown, ack?: unknown) => {
-        if (flooding()) return;
         try {
           const { room, player } = ctx();
           if (!room || !player) return reply(ack, { error: 'انضم للغرفة أول' });
           const res = fn(room, player, (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>);
-          if (res && 'error' in res) {
-            if (res.changed) broadcast(room);
-            return reply(ack, { error: res.error });
-          }
+          if (res && 'error' in res) return reply(ack, { error: res.error });
           schedule(room);
           broadcast(room);
           reply(ack, { ok: true });
@@ -179,7 +161,7 @@ export function attachOnlineRooms(io: Server) {
     );
     on(
       'q:answer',
-      withGame((g, _room, player, p) => G.answer(g, player, String(p.choice ?? ''), Date.now())),
+      withGame((g, _room, player, p) => G.answer(g, player, String(p.text ?? ''), Date.now())),
     );
     on(
       'q:judge',

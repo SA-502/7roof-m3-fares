@@ -2,26 +2,26 @@
  * Server-side game rules for online rooms. Pure state transitions, no sockets or timers,
  * so they can be unit-tested directly. Every function returns { error } on an invalid move.
  */
-import { randomInt } from 'node:crypto';
 import type { BoardSize, HexCell, QuestionCategory, Team, TriviaQuestion } from '../../src/types/game';
 import { createBoard, findWinningPath } from '../../src/utils/hexLogic';
-import { pickBankQuestion } from '../../src/data/questionsBank';
+import { isArabicAnswerMatch, pickBankQuestion } from '../../src/data/questionsBank';
 import type {
   GamePhase,
   GameView,
   Judging,
   QuestionResult,
   QuestionStage,
+  WrongGuess,
 } from '../../src/online/protocol';
 
 export const BUZZ_WINDOW_MS = 30_000;
 export const RESULT_PAUSE_MS = 3_500;
+export const MAX_ANSWER_LENGTH = 60;
 /**
- * Anti-spam: the buzzer stays locked while everyone reads the question. Pressing before it
- * opens is a false start and locks that player out of this question. Presses a moment before
- * opening are ignored instead of punished, to absorb network lag and clock drift.
+ * The buzzer stays locked while everyone reads the question, so a letter isn't won by whoever
+ * taps fastest. Presses just before it opens still count, to absorb network lag and clock drift.
  */
-export const FALSE_START_GRACE_MS = 400;
+export const BUZZ_OPEN_GRACE_MS = 300;
 export function readingTimeMs(text: string): number {
   return Math.min(6_000, Math.max(3_000, 1_500 + text.length * 40));
 }
@@ -36,7 +36,6 @@ export interface Contestant {
 interface ActiveQuestion {
   cellId: string;
   question: TriviaQuestion;
-  choices: string[];
   stage: QuestionStage;
   answeringTeam: Team | null;
   answeringPlayerId: string | null;
@@ -44,9 +43,7 @@ interface ActiveQuestion {
   deadline: number | null;
   /** Server time when the buzzer unlocks. */
   buzzOpensAt: number;
-  /** Players who pressed too early and can't buzz on this question. */
-  lockedOut: string[];
-  eliminated: string[];
+  wrongGuesses: WrongGuess[];
   result: QuestionResult | null;
 }
 
@@ -67,19 +64,9 @@ export interface Game {
   usedIds: Set<string>;
 }
 
-/** `changed` marks a rejected move that still changed state (e.g. a false-start lockout) and must be broadcast. */
-type Result = { ok: true } | { error: string; changed?: boolean };
+type Result = { ok: true } | { error: string };
 const ok: Result = { ok: true };
 const other = (t: Team): Team => (t === 'green' ? 'orange' : 'green');
-
-function shuffled<T>(items: readonly T[]): T[] {
-  const a = [...items];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = randomInt(i + 1);
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
 
 export interface GameOptions {
   judging: Judging;
@@ -114,15 +101,13 @@ function setQuestion(g: Game, cellId: string, question: TriviaQuestion, now: num
   g.q = {
     cellId,
     question,
-    choices: shuffled(Array.from(new Set([question.answer, ...question.wrongChoices]))),
     stage: 'buzz',
     answeringTeam: null,
     answeringPlayerId: null,
     answeringName: null,
     deadline: buzzOpensAt + BUZZ_WINDOW_MS,
     buzzOpensAt,
-    lockedOut: [],
-    eliminated: [],
+    wrongGuesses: [],
     result: null,
   };
   g.phase = 'question';
@@ -153,14 +138,7 @@ export function swapQuestion(g: Game, now: number): Result {
 export function buzz(g: Game, player: Contestant, now: number): Result {
   if (!g.q || g.q.stage !== 'buzz') return { error: 'الجرس مقفل' };
   if (player.seat === 'spectator') return { error: 'انضم لفريق عشان تضغط الجرس' };
-  if (g.q.lockedOut.includes(player.id)) return { error: 'ضغطت قبل يفتح الجرس، انحرمت من هالسؤال' };
-  if (now < g.q.buzzOpensAt) {
-    if (now < g.q.buzzOpensAt - FALSE_START_GRACE_MS) {
-      g.q.lockedOut.push(player.id);
-      return { error: 'استعجلت! ضغطت قبل يفتح الجرس وانحرمت من هالسؤال', changed: true };
-    }
-    return { error: 'انتظر يفتح الجرس' };
-  }
+  if (now < g.q.buzzOpensAt - BUZZ_OPEN_GRACE_MS) return { error: 'انتظر يفتح الجرس' };
   g.q.stage = 'answer';
   g.q.answeringTeam = player.seat;
   g.q.answeringPlayerId = player.id;
@@ -207,17 +185,18 @@ function canAnswer(g: Game, player: Contestant): boolean {
   return false;
 }
 
-/** Auto mode: the answering player picks one of the choices. */
-export function answer(g: Game, player: Contestant, choice: string, now: number): Result {
+/** Auto mode: the answering player types the answer and the server checks it (forgiving spelling). */
+export function answer(g: Game, player: Contestant, text: string, now: number): Result {
   if (g.judging !== 'auto') return { error: 'المقدم هو اللي يحكم في هذا الوضع' };
   const q = g.q;
   if (!q || !canAnswer(g, player)) return { error: 'مو دورك تجاوب' };
-  if (!q.choices.includes(choice) || q.eliminated.includes(choice)) return { error: 'اختيار غير صالح' };
-  if (choice === q.question.answer) {
+  const typed = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_ANSWER_LENGTH);
+  if (!typed) return { error: 'اكتب الإجابة' };
+  if (isArabicAnswerMatch(typed, q.question.answer)) {
     player.correct += 1;
     resolve(g, player.seat as Team, player.name, 'correct', now);
   } else {
-    q.eliminated.push(choice);
+    q.wrongGuesses.push({ name: player.name, text: typed, team: player.seat as Team });
     miss(g, 'wrong', now);
   }
   return ok;
@@ -274,8 +253,6 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
   if (!g) return null;
   const q = g.q;
   const resolved = q?.stage === 'resolved';
-  // Auto mode shows the 4 choices to everyone from the start, so buzzing early gives no extra information.
-  const showChoices = g.judging === 'auto' && !!q;
   return {
     size: g.size,
     cells: g.cells,
@@ -292,14 +269,12 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
           text: q.question.question,
           categoryLabel: q.question.categoryLabel,
           stage: q.stage,
-          choices: showChoices || (resolved && g.judging === 'auto') ? q.choices : null,
-          eliminated: q.eliminated,
+          wrongGuesses: q.wrongGuesses,
           answeringTeam: q.answeringTeam,
           answeringPlayerId: q.answeringPlayerId,
           answeringName: q.answeringName,
           deadline: q.deadline,
           buzzOpensAt: q.buzzOpensAt,
-          lockedOut: q.lockedOut,
           answer: opts.seesAnswer || resolved ? q.question.answer : null,
           hint: opts.seesAnswer ? q.question.hint : null,
           result: q.result,
