@@ -1,0 +1,6 @@
+{
+  "name": "حروف مع عزيز",
+  "description": "لعبة حروف مع عزيز التفاعلية باللوحة السداسية (الأخضر مقابل البرتقالي) مع وضع المقدم للشلة وتحدي الفريقين واللعب ضد الكمبيوتر وبنك أسئلة عربي مدعوم بالذكاء الاصطناعي.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
