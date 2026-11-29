@@ -67,7 +67,8 @@ export function useRoom(code: string, display: boolean) {
   );
 
   useEffect(() => {
-    const socket = io({ transports: ['websocket', 'polling'] });
+    // Default transports: start on HTTP long-polling and upgrade to WebSocket when the network allows it.
+    const socket = io();
     socketRef.current = socket;
 
     const enter = () => {
