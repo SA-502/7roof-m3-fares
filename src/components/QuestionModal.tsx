@@ -396,12 +396,12 @@ export const QuestionModal: React.FC<QuestionModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#060B16]/82"
+      className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto p-3 sm:p-4 bg-[#060B16]/82"
       role="dialog"
       aria-modal="true"
       aria-label={`سؤال حرف ${cell.letter}`}
     >
-      <div className="animate-modal-enter relative w-full max-w-[700px] rounded-2xl bg-[#111B33] border border-slate-700/80 shadow-[0_30px_80px_rgba(0,0,0,0.75)] overflow-hidden">
+      <div className="animate-modal-enter relative w-full max-w-[700px] my-auto rounded-2xl bg-[#111B33] border border-slate-700/80 shadow-[0_30px_80px_rgba(0,0,0,0.75)] overflow-hidden">
         {/* Top Timer Progress Strip */}
         <div className="h-1.5 w-full bg-slate-800">
           <div

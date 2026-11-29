@@ -4,7 +4,6 @@ import {
   Flame,
   HelpCircle,
   Paintbrush,
-  Share2,
   Shuffle,
   Undo2,
   Volume2,
@@ -36,7 +35,6 @@ import { HexBoard } from './components/HexBoard';
 import { QuestionModal } from './components/QuestionModal';
 import { VictoryOverlay } from './components/VictoryOverlay';
 import { RulesModal } from './components/RulesModal';
-import { ShareProjectModal } from './components/ShareProjectModal';
 
 const DEFAULT_CONFIG: GameConfig = {
   showTitle: 'حروف مع فارس',
@@ -106,7 +104,6 @@ export default function App() {
   const [editMode, setEditMode] = useState(false);
   const [muted, setMuted] = useState(false);
   const [showRules, setShowRules] = useState(false);
-  const [showShareModal, setShowShareModal] = useState(false);
   const [history, setHistory] = useState<HistorySnapshot[]>([]);
   const [noticeText, setNoticeText] = useState<string | null>(null);
 
@@ -575,20 +572,11 @@ export default function App() {
 
   if (phase === 'TITLE') {
     return (
-      <>
-        <TitleScreen
-          config={config}
-          onChangeConfig={setConfig}
-          onStart={handleStartGame}
-          onOpenShareModal={() => setShowShareModal(true)}
-        />
-        {showShareModal && (
-          <ShareProjectModal
-            showTitle={config.showTitle}
-            onClose={() => setShowShareModal(false)}
-          />
-        )}
-      </>
+      <TitleScreen
+        config={config}
+        onChangeConfig={setConfig}
+        onStart={handleStartGame}
+      />
     );
   }
 
@@ -622,9 +610,9 @@ export default function App() {
       />
 
       {/* Top Studio HUD Header */}
-      <header className="relative z-20 shrink-0 px-4 sm:px-6 py-3 border-b border-slate-800/80 bg-[#0D162B]/90 flex items-center justify-between gap-4">
+      <header className="relative z-20 shrink-0 px-3 sm:px-6 py-2.5 lg:py-3 border-b border-slate-800/80 bg-[#0D162B]/90 flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-4 gap-y-2">
         {/* Zone 1: Show Title & Mode */}
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="order-1 flex items-center gap-2.5 min-w-0 flex-1 lg:flex-none">
           <button
             type="button"
             onClick={() => setShowRules(true)}
@@ -652,7 +640,7 @@ export default function App() {
         </div>
 
         {/* Zone 2: Live Broadcast Scoreboard */}
-        <div className="flex items-center gap-3 sm:gap-5 shrink-0">
+        <div className="order-3 lg:order-2 w-full lg:w-auto flex items-center justify-center gap-3 sm:gap-5 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="text-left">
               <div className="text-xs font-bold text-emerald-400 max-w-[110px] truncate">
@@ -689,7 +677,7 @@ export default function App() {
         </div>
 
         {/* Zone 3: Functional Game Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="order-2 lg:order-3 flex items-center gap-1.5 sm:gap-2 shrink-0">
           {config.mode === 'host' && (
             <button
               type="button"
@@ -740,15 +728,6 @@ export default function App() {
             {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowShareModal(true)}
-            title="مشاركة وحفظ ملفات اللعبة (Google Drive / ZIP)"
-            aria-label="مشاركة وحفظ ملفات اللعبة"
-            className="w-9 h-9 rounded-xl bg-[#13203B] border border-slate-700 hover:border-amber-400 text-amber-300 flex items-center justify-center transition-colors cursor-pointer"
-          >
-            <Share2 className="w-4 h-4" />
-          </button>
 
           <button
             type="button"
@@ -845,14 +824,6 @@ export default function App() {
           onResume={() => setShowRules(false)}
           onRestartRound={() => resetBoardForRound(config.boardSize)}
           onReturnToTitle={handleReturnToTitle}
-        />
-      )}
-
-      {/* Share & Export to Google Drive Modal */}
-      {showShareModal && (
-        <ShareProjectModal
-          showTitle={config.showTitle}
-          onClose={() => setShowShareModal(false)}
         />
       )}
     </div>

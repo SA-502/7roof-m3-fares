@@ -237,7 +237,7 @@ export const VictoryOverlay: React.FC<VictoryOverlayProps> = ({
   const isGreen = winner === 'green';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#060B16]/78 overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-start justify-center p-3 sm:p-4 bg-[#060B16]/78 overflow-y-auto">
       <canvas
         ref={canvasRef}
         className="fixed inset-0 pointer-events-none"

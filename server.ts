@@ -1,85 +1,11 @@
 import 'dotenv/config';
 import express from 'express';
-import fs from 'fs';
-import JSZip from 'jszip';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-const EXPORTABLE_PROJECT_FILES: Array<{ path: string; mimeType: string; isBinary?: boolean }> = [
-  { path: 'package.json', mimeType: 'application/json' },
-  { path: 'tsconfig.json', mimeType: 'application/json' },
-  { path: 'vite.config.ts', mimeType: 'text/plain' },
-  { path: 'index.html', mimeType: 'text/html' },
-  { path: 'metadata.json', mimeType: 'application/json' },
-  { path: 'README.md', mimeType: 'text/markdown' },
-  { path: '.gitignore', mimeType: 'text/plain' },
-  { path: '.env.example', mimeType: 'text/plain' },
-  { path: 'server.ts', mimeType: 'text/plain' },
-  { path: 'src/main.tsx', mimeType: 'text/plain' },
-  { path: 'src/index.css', mimeType: 'text/css' },
-  { path: 'src/App.tsx', mimeType: 'text/plain' },
-  { path: 'src/types/game.ts', mimeType: 'text/plain' },
-  { path: 'src/utils/hexLogic.ts', mimeType: 'text/plain' },
-  { path: 'src/utils/soundEngine.ts', mimeType: 'text/plain' },
-  { path: 'src/utils/googleDrive.ts', mimeType: 'text/plain' },
-  { path: 'src/data/questionsBank.ts', mimeType: 'text/plain' },
-  { path: 'src/components/HexBoard.tsx', mimeType: 'text/plain' },
-  { path: 'src/components/TitleScreen.tsx', mimeType: 'text/plain' },
-  { path: 'src/components/QuestionModal.tsx', mimeType: 'text/plain' },
-  { path: 'src/components/VictoryOverlay.tsx', mimeType: 'text/plain' },
-  { path: 'src/components/RulesModal.tsx', mimeType: 'text/plain' },
-  { path: 'src/components/ShareProjectModal.tsx', mimeType: 'text/plain' },
-];
-
-function collectExportableFiles(): Array<{
-  path: string;
-  mimeType: string;
-  size: number;
-  content: string;
-  encoding: 'utf8' | 'base64';
-}> {
-  const results: Array<{
-    path: string;
-    mimeType: string;
-    size: number;
-    content: string;
-    encoding: 'utf8' | 'base64';
-  }> = [];
-
-  for (const item of EXPORTABLE_PROJECT_FILES) {
-    const resolved = path.resolve(__dirname, item.path);
-    if (!resolved.startsWith(__dirname + path.sep)) continue;
-    if (!fs.existsSync(resolved)) continue;
-    const stat = fs.statSync(resolved);
-    if (!stat.isFile()) continue;
-
-    if (item.isBinary) {
-      const buf = fs.readFileSync(resolved);
-      results.push({
-        path: item.path,
-        mimeType: item.mimeType,
-        size: stat.size,
-        content: buf.toString('base64'),
-        encoding: 'base64',
-      });
-    } else {
-      const text = fs.readFileSync(resolved, 'utf8');
-      results.push({
-        path: item.path,
-        mimeType: item.mimeType,
-        size: stat.size,
-        content: text,
-        encoding: 'utf8',
-      });
-    }
-  }
-
-  return results;
-}
 
 const VALID_ARABIC_LETTERS = new Set([
   'أ', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص',
@@ -101,6 +27,23 @@ const CATEGORY_LABELS: Record<string, string> = {
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQUESTS = 25;
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+// Site-wide daily cap so a viral spike can't drain the Gemini budget.
+// Override with AI_DAILY_LIMIT in the server environment (0 disables AI generation).
+const AI_DAILY_LIMIT = Math.max(0, Number(process.env.AI_DAILY_LIMIT ?? 300) || 0);
+let dailyCount = 0;
+let dailyResetAt = Date.now() + 24 * 60 * 60 * 1000;
+
+function takeDailySlot(): boolean {
+  const now = Date.now();
+  if (now > dailyResetAt) {
+    dailyCount = 0;
+    dailyResetAt = now + 24 * 60 * 60 * 1000;
+  }
+  if (dailyCount >= AI_DAILY_LIMIT) return false;
+  dailyCount += 1;
+  return true;
+}
 
 function isRateLimited(ip: string): boolean {
   const now = Date.now();
@@ -147,6 +90,9 @@ function getGeminiClient(): GoogleGenAI | null {
 async function createServer() {
   const app = express();
   app.disable('x-powered-by');
+  // Hostinger (and most hosts) put the app behind a reverse proxy; trust the first hop
+  // so req.ip is the visitor's address and the per-IP limit isn't shared by everyone.
+  app.set('trust proxy', 1);
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -155,51 +101,6 @@ async function createServer() {
   });
 
   app.use(express.json({ limit: '16kb' }));
-
-  app.get('/api/project-files', (_req, res) => {
-    try {
-      const files = collectExportableFiles();
-      res.json({
-        projectName: 'huroof-maa-fares',
-        fileCount: files.length,
-        files,
-      });
-    } catch (err) {
-      console.error('Error reading project files:', err);
-      res.status(500).json({ error: 'تعذر قراءة ملفات المشروع.' });
-    }
-  });
-
-  app.get('/api/project-files/zip', async (_req, res) => {
-    try {
-      const files = collectExportableFiles();
-      const zip = new JSZip();
-
-      for (const file of files) {
-        if (file.encoding === 'base64') {
-          zip.file(file.path, file.content, { base64: true });
-        } else {
-          zip.file(file.path, file.content);
-        }
-      }
-
-      const zipBuffer = await zip.generateAsync({
-        type: 'nodebuffer',
-        compression: 'DEFLATE',
-        compressionOptions: { level: 6 },
-      });
-
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader(
-        'Content-Disposition',
-        'attachment; filename="huroof-maa-fares-source.zip"'
-      );
-      res.send(zipBuffer);
-    } catch (err) {
-      console.error('Error building project zip:', err);
-      res.status(500).json({ error: 'تعذر إنشاء ملف ZIP للمشروع.' });
-    }
-  });
 
   app.post('/api/questions/generate', async (req, res) => {
     try {
@@ -228,6 +129,13 @@ async function createServer() {
         res.status(503).json({
           error:
             'مفتاح Gemini API غير مُعدّ حالياً. يمكنك استخدام بنك الأسئلة المدمج أو إعداد المفتاح في الإعدادات.',
+        });
+        return;
+      }
+
+      if (!takeDailySlot()) {
+        res.status(429).json({
+          error: 'انتهى رصيد الأسئلة الذكية لهذا اليوم. استخدم بنك الأسئلة المدمج وجرّب بكرة.',
         });
         return;
       }

@@ -17,12 +17,12 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 }) => {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#060B16]/80"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-3 sm:p-4 bg-[#060B16]/80"
       role="dialog"
       aria-modal="true"
       aria-label="قواعد اللعبة وإعدادات الجولة"
     >
-      <div className="animate-modal-enter w-full max-w-[540px] rounded-2xl bg-[#111B33] border border-slate-700/80 p-6 space-y-5 shadow-[0_24px_70px_rgba(0,0,0,0.75)]">
+      <div className="animate-modal-enter w-full max-w-[540px] my-auto rounded-2xl bg-[#111B33] border border-slate-700/80 p-6 space-y-5 shadow-[0_24px_70px_rgba(0,0,0,0.75)]">
         <div className="flex items-center justify-between border-b border-slate-800 pb-4">
           <h2 className="font-display font-black text-xl text-white">
             قوانين {config.showTitle}

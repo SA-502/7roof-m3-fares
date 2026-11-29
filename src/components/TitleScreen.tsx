@@ -6,7 +6,6 @@ import {
   Flame,
   Grid3X3,
   Play,
-  Share2,
   Timer,
   Users,
   Zap,
@@ -18,13 +17,12 @@ import {
   GameMode,
   QuestionCategory,
 } from '../types/game';
-import { CATEGORIES } from '../data/questionsBank';
+import { CATEGORIES, QUESTIONS_BANK } from '../data/questionsBank';
 
 interface TitleScreenProps {
   config: GameConfig;
   onChangeConfig: (next: GameConfig) => void;
   onStart: () => void;
-  onOpenShareModal: () => void;
 }
 
 const STUDIO_BACKDROP = '/src/assets/images/huroof_studio_backdrop_1795336108170.jpg';
@@ -50,7 +48,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   config,
   onChangeConfig,
   onStart,
-  onOpenShareModal,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
@@ -295,7 +292,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
             </div>
 
-            {/* Primary Start CTA + Share / Google Drive Files Button */}
+            {/* Primary Start CTA */}
             <div className="w-full max-w-[340px] space-y-2.5">
               <button
                 type="button"
@@ -306,14 +303,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <span>ابدأ المسابقة الآن</span>
               </button>
 
-              <button
-                type="button"
-                onClick={onOpenShareModal}
-                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#111B33] hover:bg-[#182646] border border-slate-700 hover:border-amber-400/60 text-slate-200 font-display font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Share2 className="w-4 h-4 text-amber-400" />
-                <span>مشاركة ملفات اللعبة · حفظ في Google Drive / ZIP</span>
-              </button>
 
               <p className="text-xs text-slate-400 text-center">
                 Enter للبدء · A جرس الأخضر · L جرس البرتقالي · Esc الإيقاف والقواعد
@@ -550,7 +539,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 ) : (
                   <div className="flex flex-col justify-center text-xs text-slate-400 leading-relaxed">
                     <span>
-                      يضم البنك المدمج <strong className="text-slate-200 tabular-nums">140</strong>{' '}
+                      يضم البنك المدمج <strong className="text-slate-200 tabular-nums">{QUESTIONS_BANK.length}</strong>{' '}
                       سؤالاً عربياً وخليجياً، مع توليد أسئلة ذكية وإحصائيات دقة دائرية بنهاية كل جولة.
                     </span>
                   </div>
