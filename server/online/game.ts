@@ -16,6 +16,15 @@ import type {
 
 export const BUZZ_WINDOW_MS = 30_000;
 export const RESULT_PAUSE_MS = 3_500;
+/**
+ * Anti-spam: the buzzer stays locked while everyone reads the question. Pressing before it
+ * opens is a false start and locks that player out of this question. Presses a moment before
+ * opening are ignored instead of punished, to absorb network lag and clock drift.
+ */
+export const FALSE_START_GRACE_MS = 400;
+export function readingTimeMs(text: string): number {
+  return Math.min(6_000, Math.max(3_000, 1_500 + text.length * 40));
+}
 
 export interface Contestant {
   id: string;
@@ -33,6 +42,10 @@ interface ActiveQuestion {
   answeringPlayerId: string | null;
   answeringName: string | null;
   deadline: number | null;
+  /** Server time when the buzzer unlocks. */
+  buzzOpensAt: number;
+  /** Players who pressed too early and can't buzz on this question. */
+  lockedOut: string[];
   eliminated: string[];
   result: QuestionResult | null;
 }
@@ -54,7 +67,8 @@ export interface Game {
   usedIds: Set<string>;
 }
 
-type Result = { ok: true } | { error: string };
+/** `changed` marks a rejected move that still changed state (e.g. a false-start lockout) and must be broadcast. */
+type Result = { ok: true } | { error: string; changed?: boolean };
 const ok: Result = { ok: true };
 const other = (t: Team): Team => (t === 'green' ? 'orange' : 'green');
 
@@ -96,6 +110,7 @@ function drawQuestion(g: Game, letter: string): TriviaQuestion | null {
 }
 
 function setQuestion(g: Game, cellId: string, question: TriviaQuestion, now: number) {
+  const buzzOpensAt = now + readingTimeMs(question.question);
   g.q = {
     cellId,
     question,
@@ -104,7 +119,9 @@ function setQuestion(g: Game, cellId: string, question: TriviaQuestion, now: num
     answeringTeam: null,
     answeringPlayerId: null,
     answeringName: null,
-    deadline: now + BUZZ_WINDOW_MS,
+    deadline: buzzOpensAt + BUZZ_WINDOW_MS,
+    buzzOpensAt,
+    lockedOut: [],
     eliminated: [],
     result: null,
   };
@@ -136,6 +153,14 @@ export function swapQuestion(g: Game, now: number): Result {
 export function buzz(g: Game, player: Contestant, now: number): Result {
   if (!g.q || g.q.stage !== 'buzz') return { error: 'الجرس مقفل' };
   if (player.seat === 'spectator') return { error: 'انضم لفريق عشان تضغط الجرس' };
+  if (g.q.lockedOut.includes(player.id)) return { error: 'ضغطت قبل يفتح الجرس، انحرمت من هالسؤال' };
+  if (now < g.q.buzzOpensAt) {
+    if (now < g.q.buzzOpensAt - FALSE_START_GRACE_MS) {
+      g.q.lockedOut.push(player.id);
+      return { error: 'استعجلت! ضغطت قبل يفتح الجرس وانحرمت من هالسؤال', changed: true };
+    }
+    return { error: 'انتظر يفتح الجرس' };
+  }
   g.q.stage = 'answer';
   g.q.answeringTeam = player.seat;
   g.q.answeringPlayerId = player.id;
@@ -249,7 +274,8 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
   if (!g) return null;
   const q = g.q;
   const resolved = q?.stage === 'resolved';
-  const showChoices = g.judging === 'auto' && !!q && q.stage !== 'buzz';
+  // Auto mode shows the 4 choices to everyone from the start, so buzzing early gives no extra information.
+  const showChoices = g.judging === 'auto' && !!q;
   return {
     size: g.size,
     cells: g.cells,
@@ -272,6 +298,8 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
           answeringPlayerId: q.answeringPlayerId,
           answeringName: q.answeringName,
           deadline: q.deadline,
+          buzzOpensAt: q.buzzOpensAt,
+          lockedOut: q.lockedOut,
           answer: opts.seesAnswer || resolved ? q.question.answer : null,
           hint: opts.seesAnswer ? q.question.hint : null,
           result: q.result,

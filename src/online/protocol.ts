@@ -56,6 +56,10 @@ export interface QuestionView {
   answeringName: string | null;
   /** Server clock (ms). */
   deadline: number | null;
+  /** Server clock (ms) when the buzzer unlocks; pressing earlier is a false start. */
+  buzzOpensAt: number;
+  /** Player ids locked out of this question for pressing too early. */
+  lockedOut: string[];
   /** Visible to the presenter at all times, to everyone once resolved. */
   answer: string | null;
   hint: string | null;

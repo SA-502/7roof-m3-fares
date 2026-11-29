@@ -510,6 +510,9 @@ function HowToPlay({ judging, open = false }: { judging: RoomView['settings']['j
         </li>
         <li>الفريق اللي عليه الدور يختار حرف من اللوحة، ويطلع سؤال جوابه يبدأ بهالحرف.</li>
         <li>
+          الجرس يبقى مقفول كم ثانية عشان الكل يقرأ. <b className="text-rose-300">اللي يضغط قبل يفتح ينحرم من السؤال.</b>
+        </li>
+        <li>
           أول واحد يضغط <b>الجرس</b> يجاوب{' '}
           {judging === 'auto' ? 'ويختار من 4 خيارات على جواله.' : 'بصوته، والمقدم يحكم صح أو غلط.'}
         </li>
@@ -743,6 +746,14 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
   const q = g.question!;
   const me = state.me;
   const seconds = useCountdown(q.stage === 'resolved' ? null : q.deadline, clockOffset);
+  const openIn = useCountdown(q.stage === 'buzz' ? q.buzzOpensAt : null, clockOffset);
+  const reading = q.stage === 'buzz' && openIn !== null && openIn > 0;
+  const lockedOutMe = !!me && q.lockedOut.includes(me.id);
+  const wasReading = useRef(reading);
+  useEffect(() => {
+    if (wasReading.current && !reading && q.stage === 'buzz') soundEngine.playTick(true);
+    wasReading.current = reading;
+  }, [reading, q.stage]);
   const presenter = !!me?.isPresenter;
   const owner = !!me?.isOwner;
   const mySeat: Seat | null = me?.seat ?? null;
@@ -754,7 +765,12 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
   const canBuzz = !display && !!me && !presenter && (mySeat === 'green' || mySeat === 'orange') && q.stage === 'buzz';
 
   let stageLine: ReactNode = null;
-  if (q.stage === 'buzz') stageLine = 'الجرس مفتوح! أول واحد يضغط يجاوب';
+  if (q.stage === 'buzz')
+    stageLine = reading ? (
+      <span className="text-sky-300 font-bold">📖 اقرأ السؤال… الجرس يفتح بعد {openIn}</span>
+    ) : (
+      <span className="text-emerald-300 font-bold">🔔 الجرس مفتوح! أول واحد يضغط يجاوب</span>
+    );
   else if (q.stage === 'answer' && q.answeringTeam)
     stageLine = (
       <>
@@ -786,7 +802,7 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
     <div
       className={`fixed lg:static inset-x-0 bottom-0 z-30 lg:z-auto lg:w-[440px] lg:shrink-0 lg:border-s border-slate-800 bg-[#111B33] lg:bg-[#0D162B] border-t lg:border-t-0 rounded-t-3xl lg:rounded-none shadow-[0_-20px_50px_rgba(0,0,0,0.6)] lg:shadow-none max-h-[72dvh] lg:max-h-none overflow-y-auto`}
     >
-      {seconds !== null && q.deadline !== null && (
+      {seconds !== null && q.deadline !== null && !reading && (
         <div className="h-1.5 bg-slate-800 rounded-t-3xl lg:rounded-none overflow-hidden">
           <div
             className={`h-full transition-all duration-300 ${seconds <= 5 ? 'bg-rose-500' : 'bg-amber-400'}`}
@@ -803,7 +819,7 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
             <div className="font-display font-black text-white">سؤال بحرف «{q.letter}»</div>
             <div className="text-xs text-slate-400">{q.categoryLabel}</div>
           </div>
-          {seconds !== null && (
+          {seconds !== null && !reading && (
             <div className={`rounded-xl border px-3 py-1.5 font-display font-black text-xl tabular-nums ${seconds <= 5 ? 'border-rose-500 text-rose-400' : 'border-slate-600 text-amber-300'}`}>
               {seconds}
             </div>
@@ -823,17 +839,33 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
           </div>
         )}
 
-        {canBuzz && (
-          <button
-            type="button"
-            onClick={() => actions.buzz()}
-            className={`w-full rounded-2xl ${mySeat === 'green' ? 'bg-emerald-500 hover:bg-emerald-400' : 'bg-orange-500 hover:bg-orange-400'} active:scale-[0.98] py-6 font-display font-black text-3xl text-white shadow-xl flex items-center justify-center gap-3`}
-          >
-            <Bell className="w-8 h-8" /> اضغط الجرس
-          </button>
-        )}
+        {canBuzz &&
+          (lockedOutMe ? (
+            <div className="w-full rounded-2xl border border-rose-500/60 bg-rose-500/10 py-5 text-center font-display font-black text-lg text-rose-300">
+              🚫 ضغطت قبل يفتح الجرس
+              <div className="text-sm font-bold text-rose-200/80 mt-1">انحرمت من هالسؤال. اصبر السؤال الجاي!</div>
+            </div>
+          ) : reading ? (
+            // Still clickable on purpose: pressing now is a false start and the server locks the player out.
+            <button
+              type="button"
+              onClick={() => actions.buzz()}
+              className="w-full rounded-2xl bg-slate-700 border-2 border-dashed border-slate-500 py-5 font-display font-black text-2xl text-slate-300 flex flex-col items-center justify-center gap-1"
+            >
+              <span>⏳ انتظر… {openIn}</span>
+              <span className="text-xs font-bold text-amber-300">لا تضغط قبل يفتح! اللي يستعجل ينحرم من السؤال</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => actions.buzz()}
+              className={`w-full rounded-2xl ${mySeat === 'green' ? 'bg-emerald-500 hover:bg-emerald-400' : 'bg-orange-500 hover:bg-orange-400'} active:scale-[0.98] py-6 font-display font-black text-3xl text-white shadow-xl flex items-center justify-center gap-3`}
+            >
+              <Bell className="w-8 h-8" /> اضغط الجرس
+            </button>
+          ))}
 
-        {auto && q.choices && q.stage !== 'buzz' && (
+        {auto && q.choices && (
           <div className="grid grid-cols-2 gap-2">
             {q.choices.map((choice) => {
               const eliminated = q.eliminated.includes(choice);
