@@ -147,7 +147,7 @@ export function useRoom(code: string, display: boolean) {
       pick: (cellId: string) => send('cell:pick', { cellId }),
       buzz: () => send('q:buzz'),
       answer: (text: string) => send('q:answer', { text }),
-      judge: (correct: boolean) => send('q:judge', { correct }),
+      judge: (correct: boolean, team?: string) => send('q:judge', { correct, team }),
       swap: () => send('q:swap'),
       skip: () => send('q:skip'),
     }),

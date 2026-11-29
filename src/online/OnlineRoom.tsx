@@ -837,6 +837,56 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
           </div>
         )}
 
+        {presenter && q.stage !== 'resolved' && (
+          <div className="space-y-2 rounded-2xl border border-amber-500/40 bg-[#0B1221] p-3">
+            <div className="text-xs font-bold text-amber-200 text-center">🎤 حكم المقدم: اضغط بعد ما يجاوبون، بجرس أو بدون</div>
+            {(q.stage === 'answer' || q.stage === 'steal') && q.answeringTeam && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => actions.judge(true)}
+                  className="rounded-xl bg-emerald-600 hover:bg-emerald-500 py-3.5 font-display font-black text-lg text-white inline-flex items-center justify-center gap-1.5"
+                >
+                  <Check className="w-5 h-5" /> صح {q.answeringName ? `(${q.answeringName})` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => actions.judge(false)}
+                  className="rounded-xl bg-rose-600 hover:bg-rose-500 py-3.5 font-display font-black text-lg text-white inline-flex items-center justify-center gap-1.5"
+                >
+                  <X className="w-5 h-5" /> غلط
+                </button>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => actions.judge(true, 'green')}
+                className="rounded-xl border-2 border-emerald-500 bg-emerald-500/15 hover:bg-emerald-500/30 py-3 font-display font-black text-emerald-300"
+              >
+                ✓ الحرف للأخضر
+              </button>
+              <button
+                type="button"
+                onClick={() => actions.judge(true, 'orange')}
+                className="rounded-xl border-2 border-orange-500 bg-orange-500/15 hover:bg-orange-500/30 py-3 font-display font-black text-orange-300"
+              >
+                ✓ الحرف للبرتقالي
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => actions.skip()} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 py-2 text-sm font-bold">
+                <SkipForward className="w-4 h-4" /> ما أحد عرف
+              </button>
+              {q.stage === 'buzz' && (
+                <button type="button" onClick={() => actions.swap()} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 py-2 text-sm font-bold">
+                  <RefreshCw className="w-4 h-4" /> سؤال بديل
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {canBuzz &&
           (reading ? (
             <div className="w-full rounded-2xl bg-slate-700/70 border-2 border-dashed border-slate-500 py-5 font-display font-black text-2xl text-slate-300 flex flex-col items-center justify-center gap-1 select-none">
@@ -872,18 +922,7 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
           </div>
         )}
 
-        {presenter && (q.stage === 'answer' || q.stage === 'steal') && (
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => actions.judge(true)} className="rounded-xl bg-emerald-600 hover:bg-emerald-500 py-4 font-display font-black text-xl text-white inline-flex items-center justify-center gap-2">
-              <Check className="w-6 h-6" /> صح
-            </button>
-            <button type="button" onClick={() => actions.judge(false)} className="rounded-xl bg-rose-600 hover:bg-rose-500 py-4 font-display font-black text-xl text-white inline-flex items-center justify-center gap-2">
-              <X className="w-6 h-6" /> غلط
-            </button>
-          </div>
-        )}
-
-        {owner && !display && q.stage === 'buzz' && (
+        {owner && !presenter && !display && q.stage === 'buzz' && (
           <div className="flex gap-2">
             <button type="button" onClick={() => actions.swap()} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 py-2 text-sm font-bold">
               <RefreshCw className="w-4 h-4" /> سؤال بديل

@@ -148,3 +148,22 @@ test('rooms: owner, balanced teams, presenter seat, start rules', () => {
   assert.equal(R.viewFor(room, p1).me!.isPresenter, true);
   R.rooms.delete(room.code);
 });
+
+test('host mode: presenter can award the letter to either team without a buzz', () => {
+  const g = G.newGame(opts('host'));
+  G.pickCell(g, firstNeutral(g), 0);
+  assert.equal(g.q!.stage, 'buzz');
+  assert.ok('error' in G.judge(g, true, null, 1), 'needs a team when nobody buzzed');
+  assert.ok('error' in G.judge(g, false, null, 1), 'nobody to mark wrong yet');
+  assert.deepEqual(G.judge(g, true, null, 1, 'orange'), { ok: true }, 'works even during reading time');
+  assert.equal(g.q!.result!.winner, 'orange');
+
+  G.tick(g, 1 + G.RESULT_PAUSE_MS);
+  G.pickCell(g, firstNeutral(g), 10_000);
+  const a = player('a', 'green');
+  G.buzz(g, a, open(g));
+  assert.deepEqual(G.judge(g, true, a, open(g, 1), 'orange'), { ok: true }, 'can overrule and give it to the other team');
+  assert.equal(g.q!.result!.winner, 'orange');
+  assert.equal(g.q!.result!.byName, null);
+  assert.equal(a.correct, 0);
+});

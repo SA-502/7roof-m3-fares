@@ -202,17 +202,25 @@ export function answer(g: Game, player: Contestant, text: string, now: number): 
   return ok;
 }
 
-/** Host mode: the presenter marks the current answer right or wrong. */
-export function judge(g: Game, correct: boolean, answeredBy: Contestant | null, now: number): Result {
+/**
+ * Host mode: the presenter judges. `team` lets them award the letter to either team at any point
+ * of an open question (players often just answer out loud without pressing the buzzer);
+ * without it, the verdict applies to the team currently answering.
+ */
+export function judge(g: Game, correct: boolean, answeredBy: Contestant | null, now: number, team?: Team | null): Result {
   if (g.judging !== 'host') return { error: 'الحكم تلقائي في هذا الوضع' };
   const q = g.q;
-  if (!q || (q.stage !== 'answer' && q.stage !== 'steal') || !q.answeringTeam) return { error: 'ما فيه إجابة تنتظر الحكم' };
+  if (!q || q.stage === 'resolved') return { error: 'ما فيه سؤال مفتوح' };
   if (correct) {
-    if (answeredBy && answeredBy.seat === q.answeringTeam) answeredBy.correct += 1;
-    resolve(g, q.answeringTeam, q.answeringName ?? answeredBy?.name ?? null, 'correct', now);
-  } else {
-    miss(g, 'wrong', now);
+    const winner = team ?? q.answeringTeam;
+    if (!winner) return { error: 'اختر الفريق اللي جاوب صح' };
+    const byAnswerer = q.answeringTeam === winner;
+    if (byAnswerer && answeredBy && answeredBy.seat === winner) answeredBy.correct += 1;
+    resolve(g, winner, byAnswerer ? q.answeringName : null, 'correct', now);
+    return ok;
   }
+  if (q.stage !== 'answer' && q.stage !== 'steal') return { error: 'ما أحد يجاوب الحين' };
+  miss(g, 'wrong', now);
   return ok;
 }
 

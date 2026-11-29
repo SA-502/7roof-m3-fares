@@ -169,7 +169,8 @@ export function attachOnlineRooms(io: Server) {
         if (!R.isPresenter(room, player)) return { error: 'الحكم للمقدم فقط' };
         const answeringId = g.q?.answeringPlayerId;
         const answeredBy = answeringId ? [...room.players.values()].find((x) => x.id === answeringId) ?? null : null;
-        return G.judge(g, p.correct === true, answeredBy, Date.now());
+        const team = p.team === 'green' || p.team === 'orange' ? p.team : null;
+        return G.judge(g, p.correct === true, answeredBy, Date.now(), team);
       }),
     );
     on('q:swap', ownerOnly(withGame((g) => G.swapQuestion(g, Date.now()))));
