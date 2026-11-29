@@ -221,11 +221,27 @@ export function ensureOnlineOwner(room: Room) {
 export function currentPicker(room: Room): Player | null {
   const g = room.game;
   if (!g || g.phase !== 'pick') return null;
-  const team = [...room.players.values()].filter((p) => p.seat === g.turn && !isPresenter(room, p));
-  const online = team.filter((p) => p.connected > 0);
-  const pool = online.length > 0 ? online : team;
-  if (pool.length === 0) return null;
-  return pool[g.pickCounts[g.turn] % pool.length];
+  const pool = rotationPool(room, g.turn);
+  return pool.length > 0 ? pool[g.pickCounts[g.turn] % pool.length] : null;
+}
+
+/** A team's players in join order (online ones, or everyone if all are offline), presenter excluded. */
+function rotationPool(room: Room, team: Team): Player[] {
+  const members = [...room.players.values()].filter((p) => p.seat === team && !isPresenter(room, p));
+  const online = members.filter((p) => p.connected > 0);
+  return online.length > 0 ? online : members;
+}
+
+/** Who faces off for each team on the next question: rotates every question so everyone gets a turn. */
+export function nextFaceoff(room: Room): G.Faceoff {
+  const g = room.game;
+  const pick = (team: Team): G.FaceoffSeat | null => {
+    const pool = rotationPool(room, team);
+    if (!g || pool.length === 0) return null;
+    const p = pool[g.faceoffCounts[team] % pool.length];
+    return { id: p.id, name: p.name };
+  };
+  return { green: pick('green'), orange: pick('orange') };
 }
 
 /** The picker; the presenter (picking what the team calls out); the owner only if that team is empty. */

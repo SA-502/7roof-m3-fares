@@ -67,6 +67,8 @@ export interface QuestionView {
   answer: string | null;
   hint: string | null;
   result: QuestionResult | null;
+  /** The one player per team who may buzz on this question (rotates every question). */
+  faceoff: { green: { id: string; name: string } | null; orange: { id: string; name: string } | null };
 }
 
 export type GamePhase = 'pick' | 'question' | 'over';

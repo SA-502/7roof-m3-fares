@@ -23,8 +23,16 @@ export const MAX_ANSWER_LENGTH = 60;
  */
 export const BUZZ_OPEN_GRACE_MS = 300;
 export function readingTimeMs(text: string): number {
-  return Math.min(6_000, Math.max(3_000, 1_500 + text.length * 40));
+  return Math.min(4_000, Math.max(2_000, 1_000 + text.length * 25));
 }
+
+export interface FaceoffSeat {
+  id: string;
+  name: string;
+}
+/** One player per team faces off on each question (null = no restriction for that team). */
+export type Faceoff = Record<Team, FaceoffSeat | null>;
+const OPEN_FACEOFF: Faceoff = { green: null, orange: null };
 
 export interface Contestant {
   id: string;
@@ -45,6 +53,7 @@ interface ActiveQuestion {
   buzzOpensAt: number;
   wrongGuesses: WrongGuess[];
   result: QuestionResult | null;
+  faceoff: Faceoff;
 }
 
 export interface Game {
@@ -64,6 +73,8 @@ export interface Game {
   usedIds: Set<string>;
   /** How many letters each team has picked; rotates the picker through the team's players. */
   pickCounts: { green: number; orange: number };
+  /** How many questions each team has played; rotates who faces off for that team. */
+  faceoffCounts: { green: number; orange: number };
 }
 
 type Result = { ok: true } | { error: string };
@@ -90,6 +101,7 @@ export function newGame(opts: GameOptions, previous?: Game | null): Game {
     winningPath: null,
     usedIds: previous ? previous.usedIds : new Set(),
     pickCounts: previous ? { ...previous.pickCounts } : { green: 0, orange: 0 },
+    faceoffCounts: previous ? { ...previous.faceoffCounts } : { green: 0, orange: 0 },
   };
 }
 
@@ -99,7 +111,7 @@ function drawQuestion(g: Game, letter: string): TriviaQuestion | null {
   return q;
 }
 
-function setQuestion(g: Game, cellId: string, question: TriviaQuestion, now: number) {
+function setQuestion(g: Game, cellId: string, question: TriviaQuestion, now: number, faceoff: Faceoff) {
   const buzzOpensAt = now + readingTimeMs(question.question);
   g.q = {
     cellId,
@@ -112,12 +124,16 @@ function setQuestion(g: Game, cellId: string, question: TriviaQuestion, now: num
     buzzOpensAt,
     wrongGuesses: [],
     result: null,
+    faceoff,
   };
   g.phase = 'question';
 }
 
-/** A player of the team whose turn it is (or the room owner) opens a letter. */
-export function pickCell(g: Game, cellId: string, now: number): Result {
+/**
+ * Opens a letter. `faceoff` names the one player per team allowed to buzz on this question
+ * (the room rotates it so the fastest tapper can't take every question).
+ */
+export function pickCell(g: Game, cellId: string, now: number, faceoff: Faceoff = OPEN_FACEOFF): Result {
   if (g.phase !== 'pick') return { error: 'انتظر انتهاء السؤال الحالي' };
   const cell = g.cells.find((c) => c.id === cellId);
   if (!cell) return { error: 'خلية غير موجودة' };
@@ -125,7 +141,9 @@ export function pickCell(g: Game, cellId: string, now: number): Result {
   const question = drawQuestion(g, cell.letter);
   if (!question) return { error: 'ما فيه أسئلة لهذا الحرف' };
   g.pickCounts[g.turn] += 1;
-  setQuestion(g, cellId, question, now);
+  if (faceoff.green) g.faceoffCounts.green += 1;
+  if (faceoff.orange) g.faceoffCounts.orange += 1;
+  setQuestion(g, cellId, question, now, faceoff);
   return ok;
 }
 
@@ -135,13 +153,15 @@ export function swapQuestion(g: Game, now: number): Result {
   const cell = g.cells.find((c) => c.id === g.q!.cellId)!;
   const question = drawQuestion(g, cell.letter);
   if (!question) return { error: 'ما فيه سؤال بديل' };
-  setQuestion(g, cell.id, question, now);
+  setQuestion(g, cell.id, question, now, g.q!.faceoff);
   return ok;
 }
 
 export function buzz(g: Game, player: Contestant, now: number): Result {
   if (!g.q || g.q.stage !== 'buzz') return { error: 'الجرس مقفل' };
   if (player.seat === 'spectator') return { error: 'انضم لفريق عشان تضغط الجرس' };
+  const mine = g.q.faceoff[player.seat];
+  if (mine && mine.id !== player.id) return { error: `هالسؤال مواجهة بين ${namesOf(g.q.faceoff)}` };
   if (now < g.q.buzzOpensAt - BUZZ_OPEN_GRACE_MS) return { error: 'انتظر يفتح الجرس' };
   g.q.stage = 'answer';
   g.q.answeringTeam = player.seat;
@@ -181,11 +201,19 @@ function miss(g: Game, reason: 'wrong' | 'timeout', now: number) {
   resolve(g, null, null, reason, now);
 }
 
+function namesOf(f: Faceoff): string {
+  return [f.green?.name, f.orange?.name].filter(Boolean).join(' و');
+}
+
 function canAnswer(g: Game, player: Contestant): boolean {
   const q = g.q;
   if (!q || player.seat === 'spectator') return false;
   if (q.stage === 'answer') return q.answeringPlayerId === player.id;
-  if (q.stage === 'steal') return q.answeringTeam === player.seat;
+  if (q.stage === 'steal') {
+    if (q.answeringTeam !== player.seat) return false;
+    const stealer = q.faceoff[player.seat];
+    return !stealer || stealer.id === player.id;
+  }
   return false;
 }
 
@@ -290,6 +318,7 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
           answer: opts.seesAnswer || resolved ? q.question.answer : null,
           hint: opts.seesAnswer ? q.question.hint : null,
           result: q.result,
+          faceoff: q.faceoff,
         }
       : null,
   };

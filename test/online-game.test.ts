@@ -48,12 +48,12 @@ test('auto: a wrong typed answer is shown to everyone and the other team can ste
   assert.equal(g.q!.result!.byName, 'b2');
 });
 
-test('reading time: the buzzer opens after 3-6s; early presses are ignored, no punishment', () => {
+test('reading time: the buzzer opens after 2-4s; early presses are ignored, no punishment', () => {
   const g = G.newGame(opts());
   const eager = player('eager', 'orange');
   G.pickCell(g, firstNeutral(g), 0);
   const opensAt = g.q!.buzzOpensAt;
-  assert.ok(opensAt >= 3_000 && opensAt <= 6_000);
+  assert.ok(opensAt >= 2_000 && opensAt <= 4_000);
   for (let t = 0; t < opensAt - G.BUZZ_OPEN_GRACE_MS; t += 100) {
     assert.ok('error' in G.buzz(g, eager, t), 'locked while reading');
   }
@@ -197,5 +197,45 @@ test('picking rotates: teams alternate and each player of a team takes a turn', 
   mansh.connected = 0;
   assert.equal(R.currentPicker(room)!.name, 'فارس');
   assert.equal(R.viewFor(room, saad).game!.picker!.name, 'فارس');
+  R.rooms.delete(room.code);
+});
+
+test('face-off: one player per team buzzes, rotating every question; steal goes to the opponent', () => {
+  const room = R.createRoom()!;
+  const join = (name: string) => (R.joinRoom(room, null, name) as { player: R.Player }).player;
+  const fares = join('فارس'); // green
+  const saad = join('سعد'); // orange
+  const mansh = join('منشار'); // green
+  const faisal = join('فيصل'); // orange
+  for (const p of [fares, saad, mansh, faisal]) p.connected = 1;
+  R.startGame(room);
+  const g = room.game!;
+
+  const duels: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const t = i * 100_000;
+    G.pickCell(g, firstNeutral(g), t, R.nextFaceoff(room));
+    duels.push(`${g.q!.faceoff.green!.name}-${g.q!.faceoff.orange!.name}`);
+    if (i === 0) {
+      // only فارس and سعد may buzz; منشار (fast, but not in this duel) is refused
+      assert.ok('error' in G.buzz(g, mansh, open(g)), 'teammate outside the duel cannot buzz');
+      assert.deepEqual(G.buzz(g, saad, open(g, 1)), { ok: true });
+      G.answer(g, saad, 'غلط', open(g, 2));
+      assert.equal(g.q!.stage, 'steal');
+      assert.ok('error' in G.answer(g, mansh, rightAnswer(g), open(g, 3)), 'steal is for the duel opponent only');
+      assert.deepEqual(G.answer(g, fares, rightAnswer(g), open(g, 3)), { ok: true });
+      assert.equal(g.q!.result!.winner, 'green');
+    } else {
+      G.skip(g, t + 1);
+    }
+    G.tick(g, g.q!.deadline!);
+  }
+  assert.deepEqual(duels, ['فارس-سعد', 'منشار-فيصل', 'فارس-سعد', 'منشار-فيصل']);
+
+  // Swapping the question keeps the same duel.
+  G.pickCell(g, firstNeutral(g), 900_000, R.nextFaceoff(room));
+  const before = g.q!.faceoff;
+  G.swapQuestion(g, 900_001);
+  assert.deepEqual(g.q!.faceoff, before);
   R.rooms.delete(room.code);
 });

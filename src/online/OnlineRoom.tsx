@@ -509,12 +509,15 @@ function HowToPlay({ judging, open = false }: { judging: RoomView['settings']['j
           فريقين: <b className="text-emerald-400">الأخضر</b> يوصّل اللوحة من فوق لتحت ↕، و<b className="text-orange-400">البرتقالي</b> من اليمين لليسار ↔.
         </li>
         <li>الفريق اللي عليه الدور يختار حرف من اللوحة، ويطلع سؤال جوابه يبدأ بهالحرف.</li>
-        <li>الجرس يبقى مقفول كم ثانية عشان الكل يقرأ السؤال، وبعدها يفتح للكل.</li>
         <li>
-          أول واحد يضغط <b>الجرس</b> يجاوب{' '}
+          كل سؤال <b>مواجهة</b> بين لاعب من كل فريق، بالدور، عشان كل واحد ياخذ فرصته وما أحد يمسك اللعب لأنه أسرع.
+        </li>
+        <li>الجرس يبقى مقفول ثانيتين أو ثلاث عشان يقرأون السؤال، وبعدها يفتح للمتواجهين.</li>
+        <li>
+          أول واحد من المتواجهين يضغط <b>الجرس</b> يجاوب{' '}
           {judging === 'auto' ? 'ويكتب الإجابة على جواله (ما يضر لو نسي «ال» أو الهمزة).' : 'بصوته، والمقدم يحكم صح أو غلط.'}
         </li>
-        <li>إذا غلط أو خلص وقته، ياخذ الفريق الثاني فرصة يسرق الحرف.</li>
+        <li>إذا غلط أو خلص وقته، ياخذ خصمه في المواجهة فرصة يسرق الحرف.</li>
         <li>اللي يجاوب صح ياخذ الحرف بلون فريقه.</li>
         <li>الفريقين يتناوبون على اختيار الحرف، وكل مرة يختار لاعب مختلف من الفريق عشان ما أحد ينظلم.</li>
         <li>أول فريق يوصّل طرفينه بخط متصل يفوز بالجولة 🏆</li>
@@ -684,6 +687,16 @@ function GameScreen({ state, actions, clockOffset, display }: { state: RoomView;
   } else if (g.phase === 'over' && g.winner) {
     banner = <>🏆 فاز {TEAM_LABEL[g.winner]} بالجولة!</>;
     bannerClass = g.winner === 'green' ? 'bg-emerald-600 border-emerald-400 text-white' : 'bg-orange-600 border-orange-400 text-white';
+  } else if (q && (q.faceoff.green || q.faceoff.orange)) {
+    const mine = !!me && (q.faceoff.green?.id === me.id || q.faceoff.orange?.id === me.id);
+    banner = mine ? (
+      <>🔥 دورك في المواجهة! حرف «{q.letter}»</>
+    ) : (
+      <>
+        🆚 <span className="text-emerald-400">{q.faceoff.green?.name}</span> ضد <span className="text-orange-400">{q.faceoff.orange?.name}</span> · حرف «{q.letter}»
+      </>
+    );
+    if (mine) bannerClass = 'bg-amber-500 border-amber-300 text-[#0B1221]';
   } else {
     banner = <>❓ سؤال حرف «{q?.letter}»</>;
   }
@@ -770,10 +783,16 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
   const mySeat: Seat | null = me?.seat ?? null;
   const auto = state.settings.judging === 'auto';
 
+  const myTeam: Team | null = mySeat === 'green' || mySeat === 'orange' ? mySeat : null;
+  // Only the player facing off for a team may buzz (and steal) on this question.
+  const myFaceoff = myTeam ? q.faceoff[myTeam] : null;
+  const inFaceoff = !!me && !!myTeam && (!myFaceoff || myFaceoff.id === me.id);
   const iAnswer =
     !!me &&
-    ((q.stage === 'answer' && q.answeringPlayerId === me.id) || (q.stage === 'steal' && mySeat === q.answeringTeam));
-  const canBuzz = !display && !!me && !presenter && (mySeat === 'green' || mySeat === 'orange') && q.stage === 'buzz';
+    ((q.stage === 'answer' && q.answeringPlayerId === me.id) ||
+      (q.stage === 'steal' && mySeat === q.answeringTeam && inFaceoff));
+  const canBuzz = !display && !!me && !presenter && inFaceoff && q.stage === 'buzz';
+  const watching = !display && !!me && !presenter && !!myTeam && !inFaceoff && q.stage !== 'resolved';
 
   let stageLine: ReactNode = null;
   if (q.stage === 'buzz' && reading && canBuzz) stageLine = null; // the buzzer box already shows the countdown
@@ -840,7 +859,20 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
 
         <p className={`font-display font-black text-white leading-relaxed text-center ${display ? 'text-3xl' : 'text-xl sm:text-2xl'}`}>{q.text}</p>
 
+        {(q.faceoff.green || q.faceoff.orange) && (
+          <div className="flex items-center justify-center gap-2 text-sm sm:text-base font-display font-black">
+            <span className="text-emerald-400">{q.faceoff.green?.name ?? 'الأخضر'}</span>
+            <span className="rounded-full bg-amber-500 text-[#0B1221] px-2 py-0.5 text-xs">🆚 مواجهة</span>
+            <span className="text-orange-400">{q.faceoff.orange?.name ?? 'البرتقالي'}</span>
+          </div>
+        )}
         {stageLine && <div className="text-center text-sm sm:text-base text-slate-200">{stageLine}</div>}
+        {watching && (
+          <div className="rounded-xl border border-slate-600 bg-[#0B1221] px-4 py-3 text-center text-sm text-slate-300">
+            👀 هالسؤال مواجهة بين <b className="text-emerald-400">{q.faceoff.green?.name}</b> و<b className="text-orange-400">{q.faceoff.orange?.name}</b>.
+            <div className="text-xs text-slate-400 mt-0.5">دورك يجي في سؤال قريب، كل سؤال يتواجه لاعبين جداد.</div>
+          </div>
+        )}
         {resultLine}
 
         {(presenter || q.stage === 'resolved') && q.answer && (
@@ -920,7 +952,7 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
         {auto && iAnswer && q.stage !== 'resolved' && (
           <AnswerBox key={`${q.cellId}-${q.stage}`} onSubmit={actions.answer} stealing={q.stage === 'steal'} />
         )}
-        {auto && !iAnswer && (q.stage === 'answer' || q.stage === 'steal') && (
+        {auto && !iAnswer && !watching && (q.stage === 'answer' || q.stage === 'steal') && (
           <p className="text-center text-slate-400 text-sm">✍️ ينتظرون الإجابة…</p>
         )}
 

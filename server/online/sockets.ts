@@ -155,7 +155,7 @@ export function attachOnlineRooms(io: Server) {
           const picker = R.currentPicker(room);
           return { error: picker ? `الدور على ${picker.name} يختار الحرف` : 'مو دورك تختار' };
         }
-        return G.pickCell(g, String(p.cellId ?? ''), Date.now());
+        return G.pickCell(g, String(p.cellId ?? ''), Date.now(), R.nextFaceoff(room));
       }),
     );
     on(
