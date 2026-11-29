@@ -124,7 +124,9 @@ export function setSeat(room: Room, player: Player, seat: unknown): Result {
   if (seat !== 'green' && seat !== 'orange' && seat !== 'spectator') return { error: 'فريق غير صالح' };
   if (isPresenter(room, player)) return { error: 'أنت المقدم، ما تنضم لفريق' };
   const q = room.game?.q;
-  if (q && q.stage !== 'resolved' && q.answeringPlayerId === player.id) return { error: 'جاوب أول' };
+  if (q && q.stage !== 'resolved' && (q.duelists.green?.id === player.id || q.duelists.orange?.id === player.id)) {
+    return { error: 'كمّل المبارزة أول' };
+  }
   player.seat = seat as Seat;
   return ok;
 }
@@ -218,13 +220,6 @@ export function ensureOnlineOwner(room: Room) {
  * Whose turn it is to pick a letter: players of the team take turns in join order, skipping
  * anyone offline, so the same person never picks twice in a row.
  */
-export function currentPicker(room: Room): Player | null {
-  const g = room.game;
-  if (!g || g.phase !== 'pick') return null;
-  const pool = rotationPool(room, g.turn);
-  return pool.length > 0 ? pool[g.pickCounts[g.turn] % pool.length] : null;
-}
-
 /** A team's players in join order (online ones, or everyone if all are offline), presenter excluded. */
 function rotationPool(room: Room, team: Team): Player[] {
   const members = [...room.players.values()].filter((p) => p.seat === team && !isPresenter(room, p));
@@ -232,16 +227,23 @@ function rotationPool(room: Room, team: Team): Player[] {
   return online.length > 0 ? online : members;
 }
 
-/** Who faces off for each team on the next question: rotates every question so everyone gets a turn. */
-export function nextFaceoff(room: Room): G.Faceoff {
+/** Next player to play for a team: rotates every duel, skipping anyone offline. */
+function nextPlayer(room: Room, team: Team): Player | null {
   const g = room.game;
-  const pick = (team: Team): G.FaceoffSeat | null => {
-    const pool = rotationPool(room, team);
-    if (!g || pool.length === 0) return null;
-    const p = pool[g.faceoffCounts[team] % pool.length];
-    return { id: p.id, name: p.name };
-  };
-  return { green: pick('green'), orange: pick('orange') };
+  const pool = rotationPool(room, team);
+  return g && pool.length > 0 ? pool[g.playCounts[team] % pool.length] : null;
+}
+
+/** Who picks the next letter: the next player of the team whose turn it is; they then play the duel. */
+export function currentPicker(room: Room): Player | null {
+  const g = room.game;
+  return g && g.phase === 'pick' ? nextPlayer(room, g.turn) : null;
+}
+
+/** The duel for the next letter: the picker against the next player of the other team. */
+export function nextDuel(room: Room): G.Duelists {
+  const seat = (p: Player | null): G.DuelSeat | null => (p ? { id: p.id, name: p.name } : null);
+  return { green: seat(nextPlayer(room, 'green')), orange: seat(nextPlayer(room, 'orange')) };
 }
 
 /** The picker; the presenter (picking what the team calls out); the owner only if that team is empty. */
@@ -275,9 +277,14 @@ export function viewFor(room: Room, viewer: Player | null): RoomView {
 }
 
 function withPicker(room: Room, view: RoomView['game']): RoomView['game'] {
-  if (!view) return view;
+  if (!view || !room.game) return view;
   const picker = currentPicker(room);
-  return { ...view, picker: picker ? { id: picker.id, name: picker.name } : null };
+  const opponent = picker ? nextPlayer(room, G.other(room.game.turn)) : null;
+  return {
+    ...view,
+    picker: picker ? { id: picker.id, name: picker.name } : null,
+    opponent: opponent ? { id: opponent.id, name: opponent.name } : null,
+  };
 }
 
 export function cleanupRooms(now = Date.now()) {

@@ -34,6 +34,8 @@ const TEAM_BORDER: Record<Team, string> = { green: 'border-emerald-500/60', oran
 /** «لـ + الفريق» is written «للفريق» in Arabic. */
 const FOR_TEAM: Record<Team, string> = { green: 'للفريق الأخضر', orange: 'للفريق البرتقالي' };
 
+const other = (t: Team): Team => (t === 'green' ? 'orange' : 'green');
+
 function roomUrl(code: string) {
   return `${window.location.origin}/r/${code}`;
 }
@@ -470,7 +472,7 @@ function MyStatus({ state, compact = false }: { state: RoomView; compact?: boole
     return (
       <div className={`rounded-xl border border-amber-500/50 bg-amber-500/10 ${pad} text-sm`}>
         <b className="text-amber-300">🎤 أنت المقدم يا {me.name}</b>
-        {!compact && <div className="text-amber-100/80 text-xs mt-0.5">تشوف الإجابة وتحكم صح أو غلط. ما تضغط الجرس.</div>}
+        {!compact && <div className="text-amber-100/80 text-xs mt-0.5">تشوف الإجابة وتحكم صح أو غلط على كل جواب في المبارزة.</div>}
       </div>
     );
   }
@@ -508,18 +510,15 @@ function HowToPlay({ judging, open = false }: { judging: RoomView['settings']['j
         <li>
           فريقين: <b className="text-emerald-400">الأخضر</b> يوصّل اللوحة من فوق لتحت ↕، و<b className="text-orange-400">البرتقالي</b> من اليمين لليسار ↔.
         </li>
-        <li>الفريق اللي عليه الدور يختار حرف من اللوحة، ويطلع سؤال جوابه يبدأ بهالحرف.</li>
         <li>
-          كل سؤال <b>مواجهة</b> بين لاعب من كل فريق، بالدور، عشان كل واحد ياخذ فرصته وما أحد يمسك اللعب لأنه أسرع.
+          الفريقين يتناوبون، وكل مرة يجي دور لاعب مختلف: <b>هو اللي يختار الحرف</b> ويتبارز عليه ضد لاعب من الفريق الثاني (بالدور بعد).
         </li>
-        <li>الجرس يبقى مقفول ثانيتين أو ثلاث عشان يقرأون السؤال، وبعدها يفتح للمتواجهين.</li>
         <li>
-          أول واحد من المتواجهين يضغط <b>الجرس</b> يجاوب{' '}
-          {judging === 'auto' ? 'ويكتب الإجابة على جواله (ما يضر لو نسي «ال» أو الهمزة).' : 'بصوته، والمقدم يحكم صح أو غلط.'}
+          <b>المبارزة:</b> يجيه سؤال جوابه يبدأ بالحرف، يجاوب صح ← يجي سؤال لخصمه، وهكذا بالتناوب.{' '}
+          {judging === 'auto' ? 'الجواب ينكتب على الجوال (ما يضر لو نسي «ال» أو الهمزة).' : 'الجواب بالصوت، والمقدم يحكم صح أو غلط.'}
         </li>
-        <li>إذا غلط أو خلص وقته، ياخذ خصمه في المواجهة فرصة يسرق الحرف.</li>
-        <li>اللي يجاوب صح ياخذ الحرف بلون فريقه.</li>
-        <li>الفريقين يتناوبون على اختيار الحرف، وكل مرة يختار لاعب مختلف من الفريق عشان ما أحد ينظلم.</li>
+        <li>أول واحد يغلط أو يخلص وقته يخسر، والثاني <b>صمد</b> وياخذ الحرف لفريقه.</li>
+        <li>ما فيه سباق جرس، فالسرعة ما تفرق. كل واحد ياخذ دوره بالتساوي.</li>
         <li>أول فريق يوصّل طرفينه بخط متصل يفوز بالجولة 🏆</li>
       </ol>
     </details>
@@ -598,11 +597,11 @@ function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }
         <div className="grid sm:grid-cols-2 gap-2">
           <button type="button" className={option(s.judging === 'auto') + ' text-start'} onClick={() => actions.updateSettings({ judging: 'auto' })}>
             ⚡ تلقائي
-            <div className="text-xs font-normal text-slate-400 mt-0.5">اللي يضغط الجرس يكتب الإجابة والسيرفر يصححها. أنت تلعب مع فريقك.</div>
+            <div className="text-xs font-normal text-slate-400 mt-0.5">المتبارزين يكتبون الإجابة والسيرفر يصححها. أنت تلعب مع فريقك.</div>
           </button>
           <button type="button" className={option(s.judging === 'host') + ' text-start'} onClick={() => actions.updateSettings({ judging: 'host' })}>
             🎤 مع مقدم
-            <div className="text-xs font-normal text-slate-400 mt-0.5">أنت المقدم: تشوف الإجابة وتحكم صح أو غلط، واللاعبين يجاوبون بصوتهم.</div>
+            <div className="text-xs font-normal text-slate-400 mt-0.5">أنت المقدم: تشوف الإجابة وتحكم صح أو غلط، والمتبارزين يجاوبون بصوتهم.</div>
           </button>
         </div>
       </div>
@@ -661,8 +660,17 @@ function GameScreen({ state, actions, clockOffset, display }: { state: RoomView;
   let banner: ReactNode;
   let bannerClass = 'bg-[#111B33] border-slate-700 text-slate-200';
   if (g.phase === 'pick') {
+    const vs = g.opponent ? (
+      <span className="text-sm font-bold opacity-90">
+        {' '}وبيواجه <b className={TEAM_TEXT[other(g.turn)]}>{g.opponent.name}</b>
+      </span>
+    ) : null;
     if (iAmPicker) {
-      banner = <>👆 دورك! اختر حرف لفريقك</>;
+      banner = (
+        <>
+          👆 دورك! اختر حرف وتبارز عليه{g.opponent ? ` ضد ${g.opponent.name}` : ''}
+        </>
+      );
       bannerClass = 'bg-amber-500 border-amber-300 text-[#0B1221] animate-pulse';
     } else if (me?.isPresenter) {
       banner = (
@@ -672,9 +680,11 @@ function GameScreen({ state, actions, clockOffset, display }: { state: RoomView;
       );
       bannerClass = 'bg-amber-500/15 border-amber-400 text-amber-100';
     } else {
+      const meNext = !!me && g.opponent?.id === me.id;
       banner = picker ? (
         <>
-          ⏳ دور <b className={TEAM_TEXT[g.turn]}>{picker.name}</b> ({TEAM_LABEL[g.turn]}) يختار الحرف…
+          ⏳ دور <b className={TEAM_TEXT[g.turn]}>{picker.name}</b> يختار الحرف…
+          {meNext ? <span className="text-amber-300 text-sm"> وأنت بتواجهه! 🔥</span> : vs}
         </>
       ) : (
         <>
@@ -687,18 +697,17 @@ function GameScreen({ state, actions, clockOffset, display }: { state: RoomView;
   } else if (g.phase === 'over' && g.winner) {
     banner = <>🏆 فاز {TEAM_LABEL[g.winner]} بالجولة!</>;
     bannerClass = g.winner === 'green' ? 'bg-emerald-600 border-emerald-400 text-white' : 'bg-orange-600 border-orange-400 text-white';
-  } else if (q && (q.faceoff.green || q.faceoff.orange)) {
-    const mine = !!me && (q.faceoff.green?.id === me.id || q.faceoff.orange?.id === me.id);
-    banner = mine ? (
-      <>🔥 دورك في المواجهة! حرف «{q.letter}»</>
-    ) : (
+  } else if (q) {
+    const mine = !!me && (q.duelists.green?.id === me.id || q.duelists.orange?.id === me.id);
+    banner = (
       <>
-        🆚 <span className="text-emerald-400">{q.faceoff.green?.name}</span> ضد <span className="text-orange-400">{q.faceoff.orange?.name}</span> · حرف «{q.letter}»
+        ⚔️ <span className="text-emerald-400">{q.duelists.green?.name ?? 'الأخضر'}</span> ضد{' '}
+        <span className="text-orange-400">{q.duelists.orange?.name ?? 'البرتقالي'}</span> على حرف «{q.letter}»
       </>
     );
-    if (mine) bannerClass = 'bg-amber-500 border-amber-300 text-[#0B1221]';
+    if (mine) bannerClass = 'bg-amber-500/20 border-amber-400 text-amber-100';
   } else {
-    banner = <>❓ سؤال حرف «{q?.letter}»</>;
+    banner = null;
   }
 
   return (
@@ -771,60 +780,32 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
   const q = g.question!;
   const me = state.me;
   const seconds = useCountdown(q.stage === 'resolved' ? null : q.deadline, clockOffset);
-  const openIn = useCountdown(q.stage === 'buzz' ? q.buzzOpensAt : null, clockOffset);
-  const reading = q.stage === 'buzz' && openIn !== null && openIn > 0;
-  const wasReading = useRef(reading);
-  useEffect(() => {
-    if (wasReading.current && !reading && q.stage === 'buzz') soundEngine.playTick(true);
-    wasReading.current = reading;
-  }, [reading, q.stage]);
   const presenter = !!me?.isPresenter;
   const owner = !!me?.isOwner;
-  const mySeat: Seat | null = me?.seat ?? null;
   const auto = state.settings.judging === 'auto';
-
-  const myTeam: Team | null = mySeat === 'green' || mySeat === 'orange' ? mySeat : null;
-  // Only the player facing off for a team may buzz (and steal) on this question.
-  const myFaceoff = myTeam ? q.faceoff[myTeam] : null;
-  const inFaceoff = !!me && !!myTeam && (!myFaceoff || myFaceoff.id === me.id);
-  const iAnswer =
-    !!me &&
-    ((q.stage === 'answer' && q.answeringPlayerId === me.id) ||
-      (q.stage === 'steal' && mySeat === q.answeringTeam && inFaceoff));
-  const canBuzz = !display && !!me && !presenter && inFaceoff && q.stage === 'buzz';
-  const watching = !display && !!me && !presenter && !!myTeam && !inFaceoff && q.stage !== 'resolved';
-
-  let stageLine: ReactNode = null;
-  if (q.stage === 'buzz' && reading && canBuzz) stageLine = null; // the buzzer box already shows the countdown
-  else if (q.stage === 'buzz')
-    stageLine = reading ? (
-      <span className="text-sky-300 font-bold">📖 اقرأ السؤال… الجرس يفتح بعد {openIn}</span>
-    ) : (
-      <span className="text-emerald-300 font-bold">🔔 الجرس مفتوح! أول واحد يضغط يجاوب</span>
-    );
-  else if (q.stage === 'answer' && q.answeringTeam)
-    stageLine = (
-      <>
-        <b className={TEAM_TEXT[q.answeringTeam]}>{q.answeringName}</b> ({TEAM_LABEL[q.answeringTeam]}) يجاوب…
-      </>
-    );
-  else if (q.stage === 'steal' && q.answeringTeam)
-    stageLine = (
-      <>
-        فرصة <b className={TEAM_TEXT[q.answeringTeam]}>{TEAM_LABEL[q.answeringTeam]}</b> للسرقة!
-      </>
-    );
-
+  const current = q.duelists[q.turn];
+  // Mirrors G.isDuelistTurn: the duelist of the team whose turn it is (anyone on it if the team had nobody).
+  const myTurn = !!me && q.stage === 'duel' && me.seat === q.turn && (!current || current.id === me.id);
+  const iAmDuelist = !!me && (q.duelists.green?.id === me.id || q.duelists.orange?.id === me.id);
+  const answeringName = current?.name ?? TEAM_LABEL[q.turn];
   const result = q.result;
+
   let resultLine: ReactNode = null;
   if (q.stage === 'resolved' && result) {
+    const last = q.history[q.history.length - 1];
+    const loserWhy = last && !last.correct ? (last.timeout ? 'خلص وقته' : 'جاوب غلط') : '';
     resultLine = result.winner ? (
-      <div className={`rounded-xl px-4 py-3 font-bold text-center ${result.winner === 'green' ? 'bg-emerald-600/20 text-emerald-300' : 'bg-orange-600/20 text-orange-300'}`}>
-        ✓ {result.byName ? `${result.byName} جاوب صح` : 'إجابة صحيحة'} — الحرف {FOR_TEAM[result.winner]}
+      <div className={`rounded-xl px-4 py-3 font-bold text-center ${result.winner === 'green' ? 'bg-emerald-600/20 text-emerald-200' : 'bg-orange-600/20 text-orange-200'}`}>
+        🏅 <b>{result.byName ?? TEAM_LABEL[result.winner]}</b> صمد وفاز بالحرف {FOR_TEAM[result.winner]}
+        {last && last.name && loserWhy && (
+          <div className="text-sm font-normal opacity-90 mt-0.5">
+            {last.name} {loserWhy}
+          </div>
+        )}
       </div>
     ) : (
       <div className="rounded-xl px-4 py-3 font-bold text-center bg-slate-700/40 text-slate-200">
-        {result.reason === 'skipped' ? 'تم تخطي السؤال' : result.reason === 'timeout' ? 'انتهى الوقت' : 'ما أحد جاوب صح'} — ما أحد أخذ الحرف
+        {result.reason === 'skipped' ? 'تم تخطي الحرف' : 'تعادل! الاثنين صمدوا للنهاية'} — ما أحد أخذ الحرف
       </div>
     );
   }
@@ -833,148 +814,121 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
     <div
       className={`fixed lg:static inset-x-0 bottom-0 z-30 lg:z-auto lg:w-[440px] lg:shrink-0 lg:border-s border-slate-800 bg-[#111B33] lg:bg-[#0D162B] border-t lg:border-t-0 rounded-t-3xl lg:rounded-none shadow-[0_-20px_50px_rgba(0,0,0,0.6)] lg:shadow-none max-h-[72dvh] lg:max-h-none overflow-y-auto`}
     >
-      {seconds !== null && q.deadline !== null && !reading && (
+      {seconds !== null && q.deadline !== null && (
         <div className="h-1.5 bg-slate-800 rounded-t-3xl lg:rounded-none overflow-hidden">
           <div
             className={`h-full transition-all duration-300 ${seconds <= 5 ? 'bg-rose-500' : 'bg-amber-400'}`}
-            style={{ width: `${Math.min(100, (seconds / (q.stage === 'buzz' ? 30 : state.settings.answerSeconds)) * 100)}%` }}
+            style={{ width: `${Math.min(100, (seconds / state.settings.answerSeconds) * 100)}%` }}
           />
         </div>
       )}
-      <div className="p-4 sm:p-5 space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 shrink-0 rounded-xl bg-amber-500 text-[#0B1221] font-display font-black text-2xl flex items-center justify-center">
-            {q.letter}
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="font-display font-black text-white">سؤال بحرف «{q.letter}»</div>
-            <div className="text-xs text-slate-400">{q.categoryLabel}</div>
-          </div>
-          {seconds !== null && !reading && (
-            <div className={`rounded-xl border px-3 py-1.5 font-display font-black text-xl tabular-nums ${seconds <= 5 ? 'border-rose-500 text-rose-400' : 'border-slate-600 text-amber-300'}`}>
-              {seconds}
-            </div>
-          )}
+      <div className="p-4 sm:p-5 space-y-3">
+        {/* Duel scoreboard: who is facing whom, and whose turn it is */}
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+          {(['green', 'orange'] as const).map((team, idx) => {
+            const d = q.duelists[team];
+            const active = q.stage === 'duel' && q.turn === team;
+            const hits = q.history.filter((h) => h.team === team && h.correct).length;
+            const box = (
+              <div
+                key={team}
+                className={`rounded-xl border-2 px-2 py-2 text-center transition-colors ${
+                  active ? (team === 'green' ? 'border-emerald-400 bg-emerald-500/20' : 'border-orange-400 bg-orange-500/20') : 'border-slate-700 bg-[#0B1221]'
+                }`}
+              >
+                <div className={`font-display font-black truncate ${TEAM_TEXT[team]}`}>{d?.name ?? TEAM_LABEL[team]}</div>
+                <div className="text-xs text-slate-300">✓ {hits}</div>
+              </div>
+            );
+            return idx === 0 ? (
+              <div key={team} className="contents">
+                {box}
+                <div className="w-12 h-12 rounded-xl bg-amber-500 text-[#0B1221] font-display font-black text-2xl flex items-center justify-center">{q.letter}</div>
+              </div>
+            ) : (
+              box
+            );
+          })}
         </div>
 
-        <p className={`font-display font-black text-white leading-relaxed text-center ${display ? 'text-3xl' : 'text-xl sm:text-2xl'}`}>{q.text}</p>
+        {q.stage === 'duel' && (
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <span className="text-slate-300">
+              سؤال {q.number} · الدور على <b className={TEAM_TEXT[q.turn]}>{answeringName}</b>
+            </span>
+            {seconds !== null && (
+              <span className={`rounded-lg border px-2.5 py-0.5 font-display font-black tabular-nums ${seconds <= 5 ? 'border-rose-500 text-rose-400' : 'border-slate-600 text-amber-300'}`}>
+                {seconds}
+              </span>
+            )}
+          </div>
+        )}
 
-        {(q.faceoff.green || q.faceoff.orange) && (
-          <div className="flex items-center justify-center gap-2 text-sm sm:text-base font-display font-black">
-            <span className="text-emerald-400">{q.faceoff.green?.name ?? 'الأخضر'}</span>
-            <span className="rounded-full bg-amber-500 text-[#0B1221] px-2 py-0.5 text-xs">🆚 مواجهة</span>
-            <span className="text-orange-400">{q.faceoff.orange?.name ?? 'البرتقالي'}</span>
-          </div>
-        )}
-        {stageLine && <div className="text-center text-sm sm:text-base text-slate-200">{stageLine}</div>}
-        {watching && (
-          <div className="rounded-xl border border-slate-600 bg-[#0B1221] px-4 py-3 text-center text-sm text-slate-300">
-            👀 هالسؤال مواجهة بين <b className="text-emerald-400">{q.faceoff.green?.name}</b> و<b className="text-orange-400">{q.faceoff.orange?.name}</b>.
-            <div className="text-xs text-slate-400 mt-0.5">دورك يجي في سؤال قريب، كل سؤال يتواجه لاعبين جداد.</div>
-          </div>
-        )}
+        <p className={`font-display font-black text-white leading-relaxed text-center ${display ? 'text-3xl' : 'text-xl sm:text-2xl'}`}>{q.text}</p>
+        <div className="text-center text-xs text-slate-500">{q.categoryLabel}</div>
+
         {resultLine}
 
         {(presenter || q.stage === 'resolved') && q.answer && (
-          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-center">
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-center">
             <div className="text-xs text-amber-200/80">الإجابة</div>
             <div className="font-display font-black text-2xl text-amber-300">{q.answer}</div>
             {presenter && q.hint && q.stage !== 'resolved' && <div className="text-xs text-slate-300 mt-1">تلميح: {q.hint}</div>}
           </div>
         )}
 
-        {presenter && q.stage !== 'resolved' && (
+        {presenter && q.stage === 'duel' && (
           <div className="space-y-2 rounded-2xl border border-amber-500/40 bg-[#0B1221] p-3">
-            <div className="text-xs font-bold text-amber-200 text-center">🎤 حكم المقدم: اضغط بعد ما يجاوبون، بجرس أو بدون</div>
-            {(q.stage === 'answer' || q.stage === 'steal') && q.answeringTeam && (
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => actions.judge(true)}
-                  className="rounded-xl bg-emerald-600 hover:bg-emerald-500 py-3.5 font-display font-black text-lg text-white inline-flex items-center justify-center gap-1.5"
-                >
-                  <Check className="w-5 h-5" /> صح {q.answeringName ? `(${q.answeringName})` : ''}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => actions.judge(false)}
-                  className="rounded-xl bg-rose-600 hover:bg-rose-500 py-3.5 font-display font-black text-lg text-white inline-flex items-center justify-center gap-1.5"
-                >
-                  <X className="w-5 h-5" /> غلط
-                </button>
-              </div>
-            )}
+            <div className="text-xs font-bold text-amber-200 text-center">🎤 جواب {answeringName}:</div>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => actions.judge(true, 'green')}
-                className="rounded-xl border-2 border-emerald-500 bg-emerald-500/15 hover:bg-emerald-500/30 py-3 font-display font-black text-emerald-300"
+                onClick={() => actions.judge(true)}
+                className="rounded-xl bg-emerald-600 hover:bg-emerald-500 py-3.5 font-display font-black text-lg text-white inline-flex items-center justify-center gap-1.5"
               >
-                ✓ الحرف للأخضر
+                <Check className="w-5 h-5" /> صح
               </button>
               <button
                 type="button"
-                onClick={() => actions.judge(true, 'orange')}
-                className="rounded-xl border-2 border-orange-500 bg-orange-500/15 hover:bg-orange-500/30 py-3 font-display font-black text-orange-300"
+                onClick={() => actions.judge(false)}
+                className="rounded-xl bg-rose-600 hover:bg-rose-500 py-3.5 font-display font-black text-lg text-white inline-flex items-center justify-center gap-1.5"
               >
-                ✓ الحرف للبرتقالي
+                <X className="w-5 h-5" /> غلط
               </button>
-            </div>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => actions.skip()} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 py-2 text-sm font-bold">
-                <SkipForward className="w-4 h-4" /> ما أحد عرف
-              </button>
-              {q.stage === 'buzz' && (
-                <button type="button" onClick={() => actions.swap()} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 py-2 text-sm font-bold">
-                  <RefreshCw className="w-4 h-4" /> سؤال بديل
-                </button>
-              )}
             </div>
           </div>
         )}
 
-        {canBuzz &&
-          (reading ? (
-            <div className="w-full rounded-2xl bg-slate-700/70 border-2 border-dashed border-slate-500 py-5 font-display font-black text-2xl text-slate-300 flex flex-col items-center justify-center gap-1 select-none">
-              <span>📖 اقرأ السؤال…</span>
-              <span className="text-base text-sky-300">الجرس يفتح بعد {openIn}</span>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => actions.buzz()}
-              className={`w-full rounded-2xl ${mySeat === 'green' ? 'bg-emerald-500 hover:bg-emerald-400' : 'bg-orange-500 hover:bg-orange-400'} active:scale-[0.98] py-6 font-display font-black text-3xl text-white shadow-xl flex items-center justify-center gap-3`}
-            >
-              <Bell className="w-8 h-8" /> اضغط الجرس
-            </button>
-          ))}
-
-        {auto && iAnswer && q.stage !== 'resolved' && (
-          <AnswerBox key={`${q.cellId}-${q.stage}`} onSubmit={actions.answer} stealing={q.stage === 'steal'} />
-        )}
-        {auto && !iAnswer && !watching && (q.stage === 'answer' || q.stage === 'steal') && (
-          <p className="text-center text-slate-400 text-sm">✍️ ينتظرون الإجابة…</p>
+        {auto && myTurn && <AnswerBox key={`${q.cellId}-${q.number}`} onSubmit={actions.answer} />}
+        {q.stage === 'duel' && !myTurn && !presenter && (
+          <p className="text-center text-slate-400 text-sm">
+            {iAmDuelist ? '⏳ استعد، السؤال الجاي لك!' : `✍️ ${answeringName} يجاوب…`}
+          </p>
         )}
 
-        {q.wrongGuesses.length > 0 && (
-          <div className="space-y-1.5">
-            {q.wrongGuesses.map((w, i) => (
-              <div key={i} className="flex items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-sm">
-                <span className={`font-bold ${TEAM_TEXT[w.team]}`}>{w.name}</span>
-                <span className="text-rose-200 line-through decoration-rose-400/70 truncate">{w.text}</span>
-                <span className="text-rose-400 font-black">✗</span>
+        {q.history.length > 0 && (
+          <div className="space-y-1">
+            {[...q.history].reverse().slice(0, 4).map((h, i) => (
+              <div
+                key={q.history.length - i}
+                className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs ${h.correct ? 'border-emerald-500/30 bg-emerald-500/10' : 'border-rose-500/30 bg-rose-500/10'}`}
+              >
+                <span className={`font-bold shrink-0 ${TEAM_TEXT[h.team]}`}>{h.name ?? TEAM_LABEL[h.team]}</span>
+                <span className="flex-1 min-w-0 truncate text-slate-300">
+                  {h.correct ? `✓ ${h.answer}` : h.timeout ? `⏰ خلص الوقت (${h.answer})` : `✗ ${h.text ?? 'غلط'} — الصح: ${h.answer}`}
+                </span>
               </div>
             ))}
           </div>
         )}
 
-        {owner && !presenter && !display && q.stage === 'buzz' && (
+        {(owner || presenter) && !display && q.stage === 'duel' && (
           <div className="flex gap-2">
-            <button type="button" onClick={() => actions.swap()} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 py-2 text-sm font-bold">
+            <button type="button" onClick={() => actions.swap()} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 py-2 text-xs font-bold">
               <RefreshCw className="w-4 h-4" /> سؤال بديل
             </button>
-            <button type="button" onClick={() => actions.skip()} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 py-2 text-sm font-bold">
-              <SkipForward className="w-4 h-4" /> تخطي
+            <button type="button" onClick={() => actions.skip()} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 py-2 text-xs font-bold">
+              <SkipForward className="w-4 h-4" /> تخطي الحرف
             </button>
           </div>
         )}
@@ -984,7 +938,7 @@ function QuestionPanel({ state, actions, clockOffset, display }: { state: RoomVi
 }
 
 /** Typed answer for auto mode. Spelling is forgiven on the server («ال», hamza, ة/ه, one-letter typos). */
-function AnswerBox({ onSubmit, stealing }: { onSubmit: (text: string) => Promise<boolean>; stealing: boolean }) {
+function AnswerBox({ onSubmit }: { onSubmit: (text: string) => Promise<boolean> }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
@@ -997,7 +951,7 @@ function AnswerBox({ onSubmit, stealing }: { onSubmit: (text: string) => Promise
   return (
     <form onSubmit={submit} className="space-y-2">
       <p className="text-center text-amber-300 font-display font-black text-lg">
-        {stealing ? '⚡ فرصة فريقك! اكتب الإجابة' : '✍️ دورك! اكتب الإجابة'}
+        ✍️ دورك! اكتب الإجابة
       </p>
       <div className="flex gap-2">
         <input
@@ -1065,26 +1019,24 @@ function RoundOver({ state, actions, display }: { state: RoomView; actions: Acti
 
 /** Plays the same effects as local play when the shared state moves forward. */
 function useSounds(state: RoomView | null) {
-  const prev = useRef<string>('');
-  const key = useMemo(() => {
-    const g = state?.game;
-    if (!g) return 'lobby';
-    const q = g.question;
-    return [g.round, g.phase, q?.cellId ?? '', q?.stage ?? '', q?.answeringTeam ?? '', q?.wrongGuesses.length ?? 0, q?.result?.winner ?? ''].join('|');
-  }, [state]);
+  const prev = useRef<{ key: string; history: number } | null>(null);
+  const g = state?.game;
+  const q = g?.question;
+  const key = !g ? 'lobby' : [g.round, g.phase, q?.cellId ?? '', q?.stage ?? '', q?.number ?? 0].join('|');
+  const history = q?.history.length ?? 0;
 
   useEffect(() => {
     const before = prev.current;
-    prev.current = key;
-    if (!before || before === key) return;
-    const g = state?.game;
-    const q = g?.question;
-    if (!g) return;
+    prev.current = { key, history };
+    if (!before || (before.key === key && before.history === history) || !g) return;
     if (g.phase === 'over') return soundEngine.playVictory();
     if (!q) return;
-    if (q.stage === 'buzz') return soundEngine.playHexClick();
-    if (q.stage === 'answer' && q.answeringTeam) return soundEngine.playBuzzer(q.answeringTeam);
-    if (q.stage === 'steal') return soundEngine.playSteal();
-    if (q.stage === 'resolved') return q.result?.winner ? soundEngine.playCorrect() : soundEngine.playWrong();
-  }, [key, state]);
+    if (history > before.history && q.history[history - 1]) {
+      // someone just answered (or ran out of time)
+      if (q.history[history - 1].correct) soundEngine.playCorrect();
+      else soundEngine.playWrong();
+      return;
+    }
+    if (q.stage === 'duel') return soundEngine.playHexClick();
+  }, [key, history, g, q]);
 }
