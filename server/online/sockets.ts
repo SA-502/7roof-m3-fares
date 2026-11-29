@@ -155,8 +155,12 @@ export function attachOnlineRooms(io: Server) {
           const picker = R.currentPicker(room);
           return { error: picker ? `الدور على ${picker.name} يختار الحرف` : 'مو دورك تختار' };
         }
-        return G.pickCell(g, String(p.cellId ?? ''), Date.now(), R.nextDuel(room));
+        return G.pickCell(g, String(p.cellId ?? ''), Date.now(), R.nextFaceoff(room));
       }),
+    );
+    on(
+      'q:buzz',
+      withGame((g, room, player) => (R.isPresenter(room, player) ? { error: 'المقدم ما يضغط الجرس' } : G.buzz(g, player, Date.now()))),
     );
     on(
       'q:answer',
@@ -166,9 +170,10 @@ export function attachOnlineRooms(io: Server) {
       'q:judge',
       withGame((g, room, player, p) => {
         if (!R.isPresenter(room, player)) return { error: 'الحكم للمقدم فقط' };
-        const duelist = g.q ? g.q.duelists[g.q.turn] : null;
-        const answeredBy = duelist ? [...room.players.values()].find((x) => x.id === duelist.id) ?? null : null;
-        return G.judge(g, p.correct === true, answeredBy, Date.now());
+        const answeringId = g.q?.answeringPlayerId;
+        const answeredBy = answeringId ? [...room.players.values()].find((x) => x.id === answeringId) ?? null : null;
+        const team = p.team === 'green' || p.team === 'orange' ? p.team : null;
+        return G.judge(g, p.correct === true, answeredBy, Date.now(), team);
       }),
     );
     on('q:swap', ownerOnly(withGame((g) => G.swapQuestion(g, Date.now()))));
