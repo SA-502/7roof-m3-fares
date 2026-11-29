@@ -214,6 +214,29 @@ export function ensureOnlineOwner(room: Room) {
   if (next && next !== owner) transferOwner(room, next.id);
 }
 
+/**
+ * Whose turn it is to pick a letter: players of the team take turns in join order, skipping
+ * anyone offline, so the same person never picks twice in a row.
+ */
+export function currentPicker(room: Room): Player | null {
+  const g = room.game;
+  if (!g || g.phase !== 'pick') return null;
+  const team = [...room.players.values()].filter((p) => p.seat === g.turn && !isPresenter(room, p));
+  const online = team.filter((p) => p.connected > 0);
+  const pool = online.length > 0 ? online : team;
+  if (pool.length === 0) return null;
+  return pool[g.pickCounts[g.turn] % pool.length];
+}
+
+/** The picker; the presenter (picking what the team calls out); the owner only if that team is empty. */
+export function canPick(room: Room, player: Player): boolean {
+  const g = room.game;
+  if (!g || g.phase !== 'pick') return false;
+  if (isPresenter(room, player)) return true;
+  const picker = currentPicker(room);
+  return picker ? picker.id === player.id : isOwner(room, player);
+}
+
 export function viewFor(room: Room, viewer: Player | null): RoomView {
   const presenter = !!viewer && isPresenter(room, viewer);
   return {
@@ -230,9 +253,15 @@ export function viewFor(room: Room, viewer: Player | null): RoomView {
       correct: p.correct,
     })),
     settings: room.settings,
-    game: G.viewOf(room.game, { seesAnswer: presenter }),
+    game: withPicker(room, G.viewOf(room.game, { seesAnswer: presenter })),
     serverNow: Date.now(),
   };
+}
+
+function withPicker(room: Room, view: RoomView['game']): RoomView['game'] {
+  if (!view) return view;
+  const picker = currentPicker(room);
+  return { ...view, picker: picker ? { id: picker.id, name: picker.name } : null };
 }
 
 export function cleanupRooms(now = Date.now()) {

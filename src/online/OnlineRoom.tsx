@@ -515,7 +515,8 @@ function HowToPlay({ judging, open = false }: { judging: RoomView['settings']['j
           {judging === 'auto' ? 'ويكتب الإجابة على جواله (ما يضر لو نسي «ال» أو الهمزة).' : 'بصوته، والمقدم يحكم صح أو غلط.'}
         </li>
         <li>إذا غلط أو خلص وقته، ياخذ الفريق الثاني فرصة يسرق الحرف.</li>
-        <li>اللي يجاوب صح ياخذ الحرف بلون فريقه، ويختار الحرف اللي بعده.</li>
+        <li>اللي يجاوب صح ياخذ الحرف بلون فريقه.</li>
+        <li>الفريقين يتناوبون على اختيار الحرف، وكل مرة يختار لاعب مختلف من الفريق عشان ما أحد ينظلم.</li>
         <li>أول فريق يوصّل طرفينه بخط متصل يفوز بالجولة 🏆</li>
       </ol>
     </details>
@@ -649,20 +650,33 @@ function GameScreen({ state, actions, clockOffset, display }: { state: RoomView;
   const g = state.game!;
   const me = state.me;
   const q = g.question;
-  const canPick = !!me && g.phase === 'pick' && (me.isOwner || me.seat === g.turn);
+  // Mirrors R.canPick on the server: the rotating picker, the presenter, or the owner if that team is empty.
+  const picker = g.picker;
+  const iAmPicker = !!me && !!picker && picker.id === me.id;
+  const canPick = !!me && g.phase === 'pick' && (iAmPicker || me.isPresenter || (!picker && me.isOwner));
 
-  const myTeamTurn = !!me && me.seat === g.turn;
   let banner: ReactNode;
   let bannerClass = 'bg-[#111B33] border-slate-700 text-slate-200';
   if (g.phase === 'pick') {
-    if (canPick && (myTeamTurn || me?.isPresenter)) {
-      banner = <>👆 {me?.isPresenter ? `دور ${TEAM_LABEL[g.turn]}: اختر الحرف اللي يطلبونه` : 'دور فريقك! اختاروا حرف من اللوحة'}</>;
+    if (iAmPicker) {
+      banner = <>👆 دورك! اختر حرف لفريقك</>;
       bannerClass = 'bg-amber-500 border-amber-300 text-[#0B1221] animate-pulse';
-    } else {
+    } else if (me?.isPresenter) {
       banner = (
         <>
+          👆 دور <b className={TEAM_TEXT[g.turn]}>{picker ? picker.name : TEAM_LABEL[g.turn]}</b> يختار. اضغط الحرف اللي يقوله
+        </>
+      );
+      bannerClass = 'bg-amber-500/15 border-amber-400 text-amber-100';
+    } else {
+      banner = picker ? (
+        <>
+          ⏳ دور <b className={TEAM_TEXT[g.turn]}>{picker.name}</b> ({TEAM_LABEL[g.turn]}) يختار الحرف…
+        </>
+      ) : (
+        <>
           ⏳ <b className={TEAM_TEXT[g.turn]}>{TEAM_LABEL[g.turn]}</b> يختار الحرف…
-          {canPick && <span className="text-xs text-slate-400"> (تقدر تختار عنهم كصاحب الغرفة)</span>}
+          {canPick && <span className="text-xs text-slate-400"> (الفريق فاضي، تقدر تختار كصاحب الغرفة)</span>}
         </>
       );
       bannerClass = `bg-[#111B33] ${TEAM_BORDER[g.turn]} text-slate-200`;

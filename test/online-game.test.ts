@@ -11,7 +11,7 @@ const firstNeutral = (g: G.Game) => g.cells.find((c) => c.owner === 'neutral')!.
 const open = (g: G.Game, extra = 0) => g.q!.buzzOpensAt + extra;
 const rightAnswer = (g: G.Game) => g.q!.question.answer;
 
-test('auto: first buzz types the right answer and wins the letter; winner picks next', () => {
+test('auto: first buzz types the right answer and wins the letter; turns alternate', () => {
   const g = G.newGame(opts());
   const a = player('a', 'green');
   const cellId = firstNeutral(g);
@@ -24,7 +24,7 @@ test('auto: first buzz types the right answer and wins the letter; winner picks 
   assert.equal(a.correct, 1);
   assert.equal(G.tick(g, open(g, 2) + G.RESULT_PAUSE_MS), true);
   assert.equal(g.phase, 'pick');
-  assert.equal(g.turn, 'green');
+  assert.equal(g.turn, 'orange', 'the other team picks next, even though green won the letter');
 });
 
 test('auto: a wrong typed answer is shown to everyone and the other team can steal', () => {
@@ -166,4 +166,36 @@ test('host mode: presenter can award the letter to either team without a buzz', 
   assert.equal(g.q!.result!.winner, 'orange');
   assert.equal(g.q!.result!.byName, null);
   assert.equal(a.correct, 0);
+});
+
+test('picking rotates: teams alternate and each player of a team takes a turn', () => {
+  const room = R.createRoom()!;
+  const join = (name: string) => (R.joinRoom(room, null, name) as { player: R.Player }).player;
+  const fares = join('فارس'); // green
+  const saad = join('سعد'); // orange
+  const mansh = join('منشار'); // green
+  const faisal = join('فيصل'); // orange
+  for (const p of [fares, saad, mansh, faisal]) p.connected = 1;
+  assert.deepEqual([fares.seat, saad.seat, mansh.seat, faisal.seat], ['green', 'orange', 'green', 'orange']);
+  R.startGame(room);
+  const g = room.game!;
+
+  const order: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    const picker = R.currentPicker(room)!;
+    order.push(picker.name);
+    for (const p of [fares, saad, mansh, faisal]) {
+      assert.equal(R.canPick(room, p), p === picker, `${p.name} can${p === picker ? '' : 'not'} pick on turn ${i}`);
+    }
+    G.pickCell(g, firstNeutral(g), i * 100_000);
+    G.skip(g, i * 100_000 + 1);
+    G.tick(g, i * 100_000 + 1 + G.RESULT_PAUSE_MS);
+  }
+  assert.deepEqual(order, ['فارس', 'سعد', 'منشار', 'فيصل', 'فارس', 'سعد']);
+
+  // Offline players are skipped; nobody picks twice in a row.
+  mansh.connected = 0;
+  assert.equal(R.currentPicker(room)!.name, 'فارس');
+  assert.equal(R.viewFor(room, saad).game!.picker!.name, 'فارس');
+  R.rooms.delete(room.code);
 });

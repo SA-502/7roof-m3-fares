@@ -151,7 +151,10 @@ export function attachOnlineRooms(io: Server) {
     on(
       'cell:pick',
       withGame((g, room, player, p) => {
-        if (!R.isOwner(room, player) && player.seat !== g.turn) return { error: 'الدور للفريق الثاني يختار الحرف' };
+        if (!R.canPick(room, player)) {
+          const picker = R.currentPicker(room);
+          return { error: picker ? `الدور على ${picker.name} يختار الحرف` : 'مو دورك تختار' };
+        }
         return G.pickCell(g, String(p.cellId ?? ''), Date.now());
       }),
     );

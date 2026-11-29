@@ -77,6 +77,8 @@ export interface GameView {
   phase: GamePhase;
   /** Team that picks the next letter. */
   turn: Team;
+  /** The player of that team whose turn it is to pick (rotates so nobody picks twice in a row). */
+  picker: { id: string; name: string } | null;
   question: QuestionView | null;
   round: number;
   scores: { green: number; orange: number };

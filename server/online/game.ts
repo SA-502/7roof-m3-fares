@@ -62,6 +62,8 @@ export interface Game {
   winningPath: string[] | null;
   /** Carried across rounds in the same room so questions don't repeat. */
   usedIds: Set<string>;
+  /** How many letters each team has picked; rotates the picker through the team's players. */
+  pickCounts: { green: number; orange: number };
 }
 
 type Result = { ok: true } | { error: string };
@@ -87,6 +89,7 @@ export function newGame(opts: GameOptions, previous?: Game | null): Game {
     winner: null,
     winningPath: null,
     usedIds: previous ? previous.usedIds : new Set(),
+    pickCounts: previous ? { ...previous.pickCounts } : { green: 0, orange: 0 },
   };
 }
 
@@ -121,6 +124,7 @@ export function pickCell(g: Game, cellId: string, now: number): Result {
   if (cell.owner !== 'neutral') return { error: 'هذا الحرف محسوم' };
   const question = drawQuestion(g, cell.letter);
   if (!question) return { error: 'ما فيه أسئلة لهذا الحرف' };
+  g.pickCounts[g.turn] += 1;
   setQuestion(g, cellId, question, now);
   return ok;
 }
@@ -240,14 +244,13 @@ export function tick(g: Game, now: number): boolean {
   } else if (q.stage === 'answer' || q.stage === 'steal') {
     miss(g, 'timeout', now);
   } else {
-    // resolved: move on
-    const winner = q.result?.winner ?? null;
+    // resolved: move on. Teams take turns picking, whoever won the letter.
     g.q = null;
     if (g.winner) {
       g.phase = 'over';
     } else {
       g.phase = 'pick';
-      g.turn = winner ?? other(g.turn);
+      g.turn = other(g.turn);
     }
   }
   return true;
@@ -266,6 +269,7 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
     cells: g.cells,
     phase: g.phase,
     turn: g.turn,
+    picker: null, // filled in by the room, which knows the players
     round: g.round,
     scores: g.scores,
     winner: g.phase === 'over' || resolved ? g.winner : null,
