@@ -28,6 +28,9 @@ export interface TriviaQuestion {
   source: 'bank' | 'ai';
 }
 
+/** A bank question before it gets an id, label and source. */
+export type RawQuestion = Omit<TriviaQuestion, 'id' | 'categoryLabel' | 'source'>;
+
 export interface HexCell {
   id: string;
   row: number;

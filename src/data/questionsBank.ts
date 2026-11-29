@@ -1,4 +1,5 @@
-import { QuestionCategory, TriviaQuestion } from '../types/game';
+import { QuestionCategory, RawQuestion, TriviaQuestion } from '../types/game';
+import { EXTRA_QUESTIONS } from './questionsExtra';
 
 export const ARABIC_LETTERS = [
   'أ', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ',
@@ -27,15 +28,6 @@ const CATEGORY_MAP: Record<Exclude<QuestionCategory, 'all'>, string> = {
   science: 'علوم وطبيعة',
   riddles: 'ألغاز وفوازير',
 };
-
-interface RawQuestion {
-  letter: string;
-  question: string;
-  answer: string;
-  wrongChoices: [string, string, string];
-  hint: string;
-  category: Exclude<QuestionCategory, 'all'>;
-}
 
 const RAW_QUESTIONS: RawQuestion[] = [
   // ===================== حرف أ =====================
@@ -1215,22 +1207,9 @@ const RAW_QUESTIONS: RawQuestion[] = [
   },
 ];
 
-// Fix the one hint/question typo for ب (index 8) cleanly before exporting:
-const CLEANED_RAW: RawQuestion[] = RAW_QUESTIONS.map((item) => {
-  if (item.letter === 'ب' && item.answer === 'بوصَلة') {
-    return {
-      letter: 'ب',
-      question: 'أداة ملاحية مغناطيسية تشير إبرتها دائماً نحو الشمال لتحديد الاتجاهات؟',
-      answer: 'بوصلة',
-      wrongChoices: ['برق', 'بركان', 'بلورة'],
-      hint: 'اعتمد عليها البحارة والمسافرون قبل ظهور GPS.',
-      category: 'science',
-    };
-  }
-  return item;
-});
+const ALL_RAW: RawQuestion[] = [...RAW_QUESTIONS, ...EXTRA_QUESTIONS];
 
-export const QUESTIONS_BANK: TriviaQuestion[] = CLEANED_RAW.map((q, index) => ({
+export const QUESTIONS_BANK: TriviaQuestion[] = ALL_RAW.map((q, index) => ({
   id: `bank-${q.letter}-${index}`,
   letter: q.letter,
   question: q.question,
@@ -1258,6 +1237,11 @@ export function normalizeArabicText(input: string): string {
     .trim();
 }
 
+// Normalized first words that are too generic to count as a full answer on their own.
+const GENERIC_FIRST_WORDS = new Set([
+  'كره', 'ضربه', 'سباق', 'شبه', 'خط', 'غار', 'شاره', 'بيت', 'ليله', 'وادي', 'محمد', 'ذو', 'ذات',
+]);
+
 export function isArabicAnswerMatch(userInput: string, correctAnswer: string): boolean {
   const normUser = normalizeArabicText(userInput);
   const normCorrect = normalizeArabicText(correctAnswer);
@@ -1271,9 +1255,15 @@ export function isArabicAnswerMatch(userInput: string, correctAnswer: string): b
 
   if (userNoAl === correctNoAl) return true;
 
-  // Allow matching the first significant word if the answer is a multi-word famous name (e.g. "عمر" for "عمر بن الخطاب", "مكة" for "مكة المكرمة")
+  // Allow matching the first significant word if the answer is a multi-word famous name (e.g. "عمر" for "عمر بن الخطاب", "مكة" for "مكة المكرمة"),
+  // but not when that first word is generic and shared by many answers ("كرة" would otherwise match "كرة السلة" and "كرة القدم").
   const correctWords = correctNoAl.split(' ');
-  if (correctWords.length >= 2 && userNoAl.length >= 3 && userNoAl === correctWords[0]) {
+  if (
+    correctWords.length >= 2 &&
+    userNoAl.length >= 3 &&
+    userNoAl === correctWords[0] &&
+    !GENERIC_FIRST_WORDS.has(correctWords[0])
+  ) {
     return true;
   }
 
