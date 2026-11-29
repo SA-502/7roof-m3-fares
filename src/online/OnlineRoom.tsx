@@ -42,6 +42,7 @@ export default function OnlineRoom({ code, display }: { code: string; display: b
   const { state, connection, needsName, fatal, toast, clockOffset, join, actions } = useRoom(code, display);
   const [muted, setMuted] = useState(false);
   const [showShare, setShowShare] = useState(false);
+  const [showRules, setShowRules] = useState(false);
 
   useSounds(state);
 
@@ -69,6 +70,7 @@ export default function OnlineRoom({ code, display }: { code: string; display: b
         soundEngine.setMuted(!muted);
       }}
       onShare={() => setShowShare(true)}
+      onRules={() => setShowRules(true)}
       display={display}
     />
   );
@@ -98,6 +100,16 @@ export default function OnlineRoom({ code, display }: { code: string; display: b
 
       {needsName && !display && <NameModal onSubmit={join} />}
       {showShare && <ShareModal code={code} onClose={() => setShowShare(false)} />}
+      {showRules && (
+        <div className="fixed inset-0 z-50 bg-[#060B16]/85 flex items-start justify-center overflow-y-auto p-3" onClick={() => setShowRules(false)}>
+          <div className="my-auto w-full max-w-lg space-y-3" onClick={(e) => e.stopPropagation()}>
+            <HowToPlay judging={state?.settings.judging ?? 'auto'} open />
+            <button type="button" onClick={() => setShowRules(false)} className="w-full rounded-xl bg-amber-500 py-2.5 font-bold text-[#0B1221]">
+              فهمت
+            </button>
+          </div>
+        </div>
+      )}
       {display && state?.game && <DisplayJoinBadge code={code} />}
 
       {toast && (
@@ -130,6 +142,7 @@ function Header({
   muted,
   onToggleMute,
   onShare,
+  onRules,
   display,
 }: {
   code: string;
@@ -138,6 +151,7 @@ function Header({
   muted: boolean;
   onToggleMute: () => void;
   onShare: () => void;
+  onRules: () => void;
   display: boolean;
 }) {
   const g = state?.game;
@@ -167,6 +181,11 @@ function Header({
 
       <span className="flex-1 sm:hidden" />
       <div className="flex items-center gap-1.5 ms-auto sm:ms-0">
+        {!display && (
+          <IconButton label="كيف نلعب؟" onClick={onRules}>
+            <span className="font-black text-base">؟</span>
+          </IconButton>
+        )}
         {!display && (
           <IconButton label="مشاركة الغرفة" onClick={onShare}>
             <Share2 className="w-4 h-4" />
@@ -245,7 +264,7 @@ function NameModal({ onSubmit }: { onSubmit: (name: string) => Promise<string | 
   );
 }
 
-function SharePanel({ code, compact = false, display = false }: { code: string; compact?: boolean; display?: boolean }) {
+function SharePanel({ code, display = false }: { code: string; display?: boolean }) {
   const url = roomUrl(code);
   const [copied, setCopied] = useState(false);
   const message = `تعال العب «حروف مع فارس» معي! ادخل الغرفة: ${url} — الرمز: ${code}`;
@@ -262,52 +281,58 @@ function SharePanel({ code, compact = false, display = false }: { code: string; 
     if (navigator.share) navigator.share({ title: 'حروف مع فارس', text: message, url }).catch(() => {});
     else copy();
   };
-  return (
-    <div className={`rounded-2xl bg-[#111B33] border border-slate-700/80 p-4 sm:p-5 flex ${compact ? 'flex-col' : 'flex-col sm:flex-row'} gap-4 items-center`}>
-      <div className="flex-1 w-full space-y-3 min-w-0">
-        <div>
-          <h2 className="font-display font-black text-lg text-white">ادعُ أصحابك</h2>
-          <p className="text-sm text-slate-400">أرسل الرابط، أو خلهم يمسحون الباركود، أو يكتبون الرمز.</p>
-        </div>
-        <div className="text-center sm:text-start">
-          <div className="text-xs text-slate-400">رمز الغرفة</div>
-          <div className="font-display font-black text-4xl tracking-[0.25em] text-amber-300" dir="ltr">{code}</div>
-        </div>
-        <div className="flex items-center gap-2 rounded-xl bg-[#0B1221] border border-slate-700 p-1.5 ps-3">
-          <code className="flex-1 min-w-0 truncate text-xs text-slate-300" dir="ltr">{url}</code>
-          <button type="button" onClick={copy} className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-[#13203B] border border-slate-600 px-3 py-1.5 text-xs font-bold">
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-            {copied ? 'تم النسخ' : 'نسخ'}
-          </button>
-        </div>
-        <div className={`flex flex-wrap gap-2 ${display ? 'hidden' : ''}`}>
-          <a
-            href={`https://wa.me/?text=${encodeURIComponent(message)}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#25D366] text-[#0B1221] px-4 py-2 text-sm font-bold"
-          >
-            واتساب
-          </a>
-          <button type="button" onClick={nativeShare} className="inline-flex items-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 px-4 py-2 text-sm font-bold">
-            <Share2 className="w-4 h-4" /> مشاركة…
-          </button>
-          {!display && (
-            // Meant for a TV or laptop everyone watches; hidden on phones so nobody opens it by mistake
-            // and gets stuck on a watch-only screen.
-            <a
-              href={`/r/${code}?display=1`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 px-4 py-2 text-sm font-bold"
-              title="افتحها على تلفزيون أو لابتوب يشوفه الكل. للمشاهدة فقط"
-            >
-              <Tv className="w-4 h-4" /> شاشة عرض للتلفزيون
-            </a>
-          )}
+
+  if (display) {
+    // TV: a big QR and code that people can read from the sofa.
+    return (
+      <div className="rounded-2xl bg-[#111B33] border border-slate-700/80 p-5 flex flex-col sm:flex-row items-center gap-6 justify-center">
+        <img src={`/qr/${code}.svg`} alt="باركود الغرفة" className="w-56 h-56 rounded-2xl bg-white p-2.5" />
+        <div className="text-center sm:text-start space-y-1">
+          <div className="font-display font-black text-2xl text-white">امسح الباركود من جوالك</div>
+          <div className="text-slate-400">أو ادخل الموقع واكتب الرمز</div>
+          <div className="font-display font-black text-6xl tracking-[0.2em] text-amber-300 pt-2" dir="ltr">{code}</div>
         </div>
       </div>
-      <img src={`/qr/${code}.svg`} alt="باركود الغرفة" className="w-44 h-44 sm:w-48 sm:h-48 rounded-xl bg-white p-2 shrink-0" />
+    );
+  }
+
+  return (
+    <div className="rounded-2xl bg-[#111B33] border border-slate-700/80 p-4 sm:p-5 space-y-3">
+      <div className="flex items-center gap-4">
+        <img src={`/qr/${code}.svg`} alt="باركود الغرفة" className="w-28 h-28 sm:w-36 sm:h-36 rounded-xl bg-white p-1.5 shrink-0" />
+        <div className="flex-1 min-w-0">
+          <h2 className="font-display font-black text-lg text-white">ادعُ أصحابك</h2>
+          <p className="text-xs text-slate-400 leading-relaxed">يمسحون الباركود، أو تفتح لهم الرابط، أو يكتبون الرمز من الصفحة الرئيسية</p>
+          <div className="font-display font-black text-3xl sm:text-4xl tracking-[0.2em] text-amber-300 mt-1" dir="ltr">{code}</div>
+        </div>
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        <a
+          href={`https://wa.me/?text=${encodeURIComponent(message)}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center justify-center rounded-xl bg-[#25D366] text-[#0B1221] py-2.5 text-sm font-bold"
+        >
+          واتساب
+        </a>
+        <button type="button" onClick={copy} className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 py-2.5 text-sm font-bold">
+          {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+          {copied ? 'تم النسخ' : 'نسخ الرابط'}
+        </button>
+        <button type="button" onClick={nativeShare} className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 py-2.5 text-sm font-bold">
+          <Share2 className="w-4 h-4" /> مشاركة
+        </button>
+      </div>
+      {/* Meant for a TV or laptop everyone watches; hidden on phones so nobody gets stuck on a watch-only screen. */}
+      <a
+        href={`/r/${code}?display=1`}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="hidden sm:inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-sky-300"
+        title="للمشاهدة فقط: لوحة وسؤال كبير مع الباركود"
+      >
+        <Tv className="w-4 h-4" /> افتح شاشة عرض على تلفزيون أو لابتوب
+      </a>
     </div>
   );
 }
@@ -348,14 +373,16 @@ function Lobby({ state, actions, display }: { state: RoomView; actions: Actions;
   const orange = state.players.filter((p) => p.seat === 'orange');
   const spectators = state.players.filter((p) => p.seat === 'spectator' && p !== presenter);
   const canStart = green.length > 0 && orange.length > 0;
+  const ownerName = state.players.find((p) => p.isOwner)?.name ?? 'صاحب الغرفة';
 
   return (
-    <div className="w-full max-w-5xl mx-auto px-3 sm:px-5 py-4 space-y-4">
-      <SharePanel code={state.code} compact={display} display={display} />
+    <div className={`w-full max-w-5xl mx-auto px-3 sm:px-5 py-4 space-y-4 ${display ? '' : 'pb-32'}`}>
+      {!display && <MyStatus state={state} />}
+      <SharePanel code={state.code} display={display} />
 
       {host && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-          <b>وضع المقدم:</b> {presenter ? presenter.name : 'صاحب الغرفة'} هو المقدم. يشوف الإجابة ويحكم صح أو غلط، واللاعبين يجاوبون بصوتهم.
+          🎤 <b>{presenter ? presenter.name : 'صاحب الغرفة'} هو المقدم:</b> يشوف الإجابة ويحكم صح أو غلط، واللاعبين يجاوبون بصوتهم.
         </div>
       )}
 
@@ -383,21 +410,114 @@ function Lobby({ state, actions, display }: { state: RoomView; actions: Actions;
         </div>
       )}
 
+      {!display && <HowToPlay judging={state.settings.judging} />}
+
       {display ? (
         <div className="rounded-xl bg-[#111B33] border border-sky-500/40 p-4 text-center text-sky-200 font-bold">
           شاشة العرض جاهزة. اللعبة تبدأ لما صاحب الغرفة يضغط «ابدأ اللعبة» من جهازه.
         </div>
-      ) : owner ? (
-        <OwnerSettings state={state} actions={actions} canStart={canStart} />
       ) : (
-        <div className="rounded-xl bg-[#111B33] border border-slate-700/70 p-4 text-center text-slate-300 font-bold">
-          بانتظار صاحب الغرفة يبدأ اللعبة…
-          <div className="text-xs font-normal text-slate-400 mt-1">
-            {host ? 'وضع المقدم' : 'وضع تلقائي (اختيارات)'} · لوحة {state.settings.boardSize}×{state.settings.boardSize} · {state.settings.answerSeconds} ثانية للإجابة
+        owner && <OwnerSettings state={state} actions={actions} />
+      )}
+
+      {!display && (
+        <div className="fixed bottom-0 inset-x-0 z-30 bg-[#0D162B]/95 backdrop-blur border-t border-slate-700/80 px-3 py-3" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
+          <div className="max-w-5xl mx-auto">
+            {owner ? (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => actions.start()}
+                  disabled={!canStart}
+                  className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed py-3.5 font-display font-black text-lg text-[#0B1221]"
+                >
+                  <Play className="w-5 h-5 fill-current" /> ابدأ اللعبة
+                </button>
+                <button
+                  type="button"
+                  onClick={() => actions.shuffleTeams()}
+                  title="خلط الفرق"
+                  aria-label="خلط الفرق"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 px-4 font-bold text-sm"
+                >
+                  <Shuffle className="w-4 h-4" /> <span className="hidden sm:inline">خلط الفرق</span>
+                </button>
+              </div>
+            ) : (
+              <div className="text-center font-bold text-slate-200 py-1.5">
+                ⏳ بانتظار <span className="text-amber-300">{ownerName}</span> يبدأ اللعبة…
+              </div>
+            )}
+            {owner && !canStart && <p className="text-xs text-slate-400 text-center mt-1.5">لازم يكون في كل فريق لاعب واحد على الأقل. أرسل الرابط لأصحابك.</p>}
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+const TEAM_GOAL: Record<Team, string> = {
+  green: 'هدفكم: توصلون اللوحة من فوق لتحت ↕',
+  orange: 'هدفكم: توصلون اللوحة من اليمين لليسار ↔',
+};
+
+/** "Who am I" card: name, team, goal and role, so nobody has to guess. */
+function MyStatus({ state, compact = false }: { state: RoomView; compact?: boolean }) {
+  const me = state.me;
+  if (!me) return null;
+  const pad = compact ? 'px-3 py-2' : 'px-4 py-3';
+  if (me.isPresenter) {
+    return (
+      <div className={`rounded-xl border border-amber-500/50 bg-amber-500/10 ${pad} text-sm`}>
+        <b className="text-amber-300">🎤 أنت المقدم يا {me.name}</b>
+        {!compact && <div className="text-amber-100/80 text-xs mt-0.5">تشوف الإجابة وتحكم صح أو غلط. ما تضغط الجرس.</div>}
+      </div>
+    );
+  }
+  if (me.seat === 'spectator') {
+    return (
+      <div className={`rounded-xl border border-slate-600 bg-[#111B33] ${pad} text-sm text-slate-300`}>
+        👀 <b>{me.name}</b>، أنت متفرج. {!state.game && 'اضغط «انضم» تحت عشان تلعب مع فريق.'}
+      </div>
+    );
+  }
+  const team = me.seat;
+  return (
+    <div className={`rounded-xl border ${TEAM_BORDER[team]} ${team === 'green' ? 'bg-emerald-500/10' : 'bg-orange-500/10'} ${pad} text-sm flex items-center gap-3`}>
+      <div className={`shrink-0 w-9 h-9 rounded-lg ${TEAM_BG[team]} text-white flex items-center justify-center font-black`}>{team === 'green' ? '↕' : '↔'}</div>
+      <div className="min-w-0">
+        <div className="font-bold text-white">
+          أنت <span className={TEAM_TEXT[team]}>{me.name}</span> في <span className={TEAM_TEXT[team]}>{TEAM_LABEL[team]}</span>
+          {me.isOwner && <span className="text-amber-300 text-xs"> · 👑 صاحب الغرفة</span>}
+        </div>
+        <div className="text-xs text-slate-300">{TEAM_GOAL[team]}</div>
+      </div>
+    </div>
+  );
+}
+
+/** Short rules, adapted to how answers are judged in this room. */
+function HowToPlay({ judging, open = false }: { judging: RoomView['settings']['judging']; open?: boolean }) {
+  return (
+    <details className="rounded-xl bg-[#111B33] border border-slate-700/70 px-4 py-3 group" open={open}>
+      <summary className="cursor-pointer font-bold text-white list-none flex items-center justify-between">
+        <span>❓ كيف نلعب؟</span>
+        <span className="text-slate-400 text-xs group-open:hidden">اضغط للشرح</span>
+      </summary>
+      <ol className="mt-3 space-y-2 text-sm text-slate-300 list-decimal ps-5 leading-relaxed">
+        <li>
+          فريقين: <b className="text-emerald-400">الأخضر</b> يوصّل اللوحة من فوق لتحت ↕، و<b className="text-orange-400">البرتقالي</b> من اليمين لليسار ↔.
+        </li>
+        <li>الفريق اللي عليه الدور يختار حرف من اللوحة، ويطلع سؤال جوابه يبدأ بهالحرف.</li>
+        <li>
+          أول واحد يضغط <b>الجرس</b> يجاوب{' '}
+          {judging === 'auto' ? 'ويختار من 4 خيارات على جواله.' : 'بصوته، والمقدم يحكم صح أو غلط.'}
+        </li>
+        <li>إذا غلط أو خلص وقته، ياخذ الفريق الثاني فرصة يسرق الحرف.</li>
+        <li>اللي يجاوب صح ياخذ الحرف بلون فريقه، ويختار الحرف اللي بعده.</li>
+        <li>أول فريق يوصّل طرفينه بخط متصل يفوز بالجولة 🏆</li>
+      </ol>
+    </details>
   );
 }
 
@@ -458,7 +578,7 @@ function PlayerChip({ p, state, actions }: { p: PlayerView; state: RoomView; act
   );
 }
 
-function OwnerSettings({ state, actions, canStart }: { state: RoomView; actions: Actions; canStart: boolean }) {
+function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }) {
   const s = state.settings;
   const option = (active: boolean) =>
     `rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${
@@ -518,24 +638,6 @@ function OwnerSettings({ state, actions, canStart }: { state: RoomView; actions:
         </div>
       </div>
 
-      <div className="flex flex-col sm:flex-row gap-2">
-        <button
-          type="button"
-          onClick={() => actions.start()}
-          disabled={!canStart}
-          className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed py-3.5 font-display font-black text-lg text-[#0B1221]"
-        >
-          <Play className="w-5 h-5 fill-current" /> ابدأ اللعبة
-        </button>
-        <button
-          type="button"
-          onClick={() => actions.shuffleTeams()}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#13203B] border border-slate-600 px-5 py-3 font-bold"
-        >
-          <Shuffle className="w-4 h-4" /> خلط الفرق
-        </button>
-      </div>
-      {!canStart && <p className="text-xs text-slate-400 text-center">لازم يكون في كل فريق لاعب واحد على الأقل.</p>}
     </div>
   );
 }
@@ -548,25 +650,40 @@ function GameScreen({ state, actions, clockOffset, display }: { state: RoomView;
   const q = g.question;
   const canPick = !!me && g.phase === 'pick' && (me.isOwner || me.seat === g.turn);
 
-  let status: ReactNode;
+  const myTeamTurn = !!me && me.seat === g.turn;
+  let banner: ReactNode;
+  let bannerClass = 'bg-[#111B33] border-slate-700 text-slate-200';
   if (g.phase === 'pick') {
-    status = canPick ? (
-      <span className="text-amber-300">اختر حرف من اللوحة</span>
-    ) : (
-      <span>
-        دور <b className={TEAM_TEXT[g.turn]}>{TEAM_LABEL[g.turn]}</b> يختار الحرف
-      </span>
-    );
+    if (canPick && (myTeamTurn || me?.isPresenter)) {
+      banner = <>👆 {me?.isPresenter ? `دور ${TEAM_LABEL[g.turn]}: اختر الحرف اللي يطلبونه` : 'دور فريقك! اختاروا حرف من اللوحة'}</>;
+      bannerClass = 'bg-amber-500 border-amber-300 text-[#0B1221] animate-pulse';
+    } else {
+      banner = (
+        <>
+          ⏳ <b className={TEAM_TEXT[g.turn]}>{TEAM_LABEL[g.turn]}</b> يختار الحرف…
+          {canPick && <span className="text-xs text-slate-400"> (تقدر تختار عنهم كصاحب الغرفة)</span>}
+        </>
+      );
+      bannerClass = `bg-[#111B33] ${TEAM_BORDER[g.turn]} text-slate-200`;
+    }
   } else if (g.phase === 'over' && g.winner) {
-    status = <span className={TEAM_TEXT[g.winner]}>فاز {TEAM_LABEL[g.winner]} بالجولة!</span>;
+    banner = <>🏆 فاز {TEAM_LABEL[g.winner]} بالجولة!</>;
+    bannerClass = g.winner === 'green' ? 'bg-emerald-600 border-emerald-400 text-white' : 'bg-orange-600 border-orange-400 text-white';
   } else {
-    status = <span>سؤال حرف «{q?.letter}»</span>;
+    banner = <>❓ سؤال حرف «{q?.letter}»</>;
   }
 
   return (
     <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
       <div className="flex-1 min-h-0 flex flex-col items-center px-2 sm:px-4 py-2 gap-2">
-        <div className="text-sm sm:text-base font-bold text-slate-200 text-center min-h-[24px]">{status}</div>
+        <div className={`w-full max-w-2xl rounded-xl border px-4 py-2.5 text-center font-display font-black ${display ? 'text-2xl' : 'text-base sm:text-lg'} ${bannerClass}`}>
+          {banner}
+        </div>
+        {!display && (
+          <div className="w-full max-w-2xl">
+            <MyStatus state={state} compact />
+          </div>
+        )}
         <div className={`w-full flex items-start justify-center ${display ? 'max-w-4xl' : 'max-w-2xl'}`}>
           <HexBoard
             cells={g.cells}

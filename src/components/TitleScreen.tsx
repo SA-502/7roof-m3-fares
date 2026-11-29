@@ -296,27 +296,37 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
             </div>
 
-            {/* Primary Start CTA */}
-            <div className="w-full max-w-[340px] space-y-2.5">
-              <button
-                type="button"
-                onClick={onStart}
-                className="w-full flex items-center justify-center gap-3 py-4 px-8 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-[0.99] text-[#0B1221] font-display font-black text-xl shadow-[0_12px_32px_rgba(245,158,11,0.35)] transition-all duration-150 cursor-pointer whitespace-nowrap"
-              >
-                <Play className="w-6 h-6 fill-current" />
-                <span>ابدأ المسابقة الآن</span>
-              </button>
-
+            {/* Two clear ways to play */}
+            <div className="w-full max-w-[380px] space-y-3">
               <button
                 type="button"
                 onClick={() => setShowOnline(true)}
-                className="w-full flex items-center justify-center gap-2.5 py-3 px-6 rounded-xl bg-sky-600 hover:bg-sky-500 active:scale-[0.99] text-white font-display font-black text-lg shadow-[0_10px_26px_rgba(2,132,199,0.3)] transition-all duration-150 cursor-pointer whitespace-nowrap"
+                className="w-full flex items-center gap-3 py-3.5 px-5 rounded-2xl bg-sky-600 hover:bg-sky-500 active:scale-[0.99] text-white shadow-[0_12px_30px_rgba(2,132,199,0.35)] transition-all duration-150 cursor-pointer text-start"
               >
-                <Globe className="w-5 h-5" />
-                <span>العب أونلاين مع أصحابك</span>
+                <span className="shrink-0 w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center">
+                  <Globe className="w-6 h-6" />
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="block font-display font-black text-xl">العب أونلاين</span>
+                  <span className="block text-xs text-sky-100/90">كل واحد يلعب من جواله · رابط ورمز وباركود</span>
+                </span>
               </button>
 
-              <p className="text-xs text-slate-400 text-center">
+              <button
+                type="button"
+                onClick={onStart}
+                className="w-full flex items-center gap-3 py-3.5 px-5 rounded-2xl bg-amber-500 hover:bg-amber-400 active:scale-[0.99] text-[#0B1221] shadow-[0_12px_30px_rgba(245,158,11,0.3)] transition-all duration-150 cursor-pointer text-start"
+              >
+                <span className="shrink-0 w-11 h-11 rounded-xl bg-[#0B1221]/15 flex items-center justify-center">
+                  <Play className="w-6 h-6 fill-current" />
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="block font-display font-black text-xl">العب على جهاز واحد</span>
+                  <span className="block text-xs text-[#0B1221]/75">شاشة وحدة للشلة · الإعدادات تحت</span>
+                </span>
+              </button>
+
+              <p className="hidden lg:block text-xs text-slate-400 text-center">
                 Enter للبدء · A جرس الأخضر · L جرس البرتقالي · Esc الإيقاف والقواعد
               </p>
             </div>
@@ -324,6 +334,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
           {/* Configuration Console Column */}
           <div className="lg:col-span-7 rounded-2xl bg-[#111B33]/92 border border-slate-700/70 p-6 sm:p-7 space-y-5">
+            <div className="flex items-center gap-2 pb-1 border-b border-slate-700/60">
+              <Play className="w-4 h-4 text-amber-400 fill-current" />
+              <h2 className="font-display font-black text-lg text-white">إعدادات اللعب على جهاز واحد</h2>
+            </div>
             {/* Step 1: Play Mode */}
             <div className="space-y-3">
               <label className="block font-display font-bold text-base text-white">
