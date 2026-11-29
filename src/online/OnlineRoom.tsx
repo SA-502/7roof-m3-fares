@@ -76,6 +76,16 @@ export default function OnlineRoom({ code, display }: { code: string; display: b
   return (
     <div className="min-h-[100dvh] bg-[#0B1221] text-slate-100 flex flex-col">
       {header}
+      {display && (
+        <div className="shrink-0 bg-sky-600/20 border-b border-sky-500/40 px-4 py-2 flex items-center justify-center gap-3 flex-wrap text-sm">
+          <span className="inline-flex items-center gap-1.5 font-bold text-sky-200">
+            <Tv className="w-4 h-4" /> شاشة العرض: للمشاهدة فقط
+          </span>
+          <a href={`/r/${code}`} className="rounded-lg bg-sky-500 hover:bg-sky-400 px-3 py-1 font-bold text-[#0B1221]">
+            العب من هذا الجهاز
+          </a>
+        </div>
+      )}
       <main className="flex-1 min-h-0 flex flex-col">
         {!state ? (
           <div className="m-auto text-slate-400 font-bold">جاري الاتصال بالغرفة…</div>
@@ -235,7 +245,7 @@ function NameModal({ onSubmit }: { onSubmit: (name: string) => Promise<string | 
   );
 }
 
-function SharePanel({ code, compact = false }: { code: string; compact?: boolean }) {
+function SharePanel({ code, compact = false, display = false }: { code: string; compact?: boolean; display?: boolean }) {
   const url = roomUrl(code);
   const [copied, setCopied] = useState(false);
   const message = `تعال العب «حروف مع فارس» معي! ادخل الغرفة: ${url} — الرمز: ${code}`;
@@ -270,7 +280,7 @@ function SharePanel({ code, compact = false }: { code: string; compact?: boolean
             {copied ? 'تم النسخ' : 'نسخ'}
           </button>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className={`flex flex-wrap gap-2 ${display ? 'hidden' : ''}`}>
           <a
             href={`https://wa.me/?text=${encodeURIComponent(message)}`}
             target="_blank"
@@ -282,15 +292,19 @@ function SharePanel({ code, compact = false }: { code: string; compact?: boolean
           <button type="button" onClick={nativeShare} className="inline-flex items-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 px-4 py-2 text-sm font-bold">
             <Share2 className="w-4 h-4" /> مشاركة…
           </button>
-          <a
-            href={`/r/${code}?display=1`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 px-4 py-2 text-sm font-bold"
-            title="افتحها على تلفزيون أو لابتوب يشوفه الكل"
-          >
-            <Tv className="w-4 h-4" /> شاشة العرض
-          </a>
+          {!display && (
+            // Meant for a TV or laptop everyone watches; hidden on phones so nobody opens it by mistake
+            // and gets stuck on a watch-only screen.
+            <a
+              href={`/r/${code}?display=1`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl bg-[#13203B] border border-slate-600 px-4 py-2 text-sm font-bold"
+              title="افتحها على تلفزيون أو لابتوب يشوفه الكل. للمشاهدة فقط"
+            >
+              <Tv className="w-4 h-4" /> شاشة عرض للتلفزيون
+            </a>
+          )}
         </div>
       </div>
       <img src={`/qr/${code}.svg`} alt="باركود الغرفة" className="w-44 h-44 sm:w-48 sm:h-48 rounded-xl bg-white p-2 shrink-0" />
@@ -337,7 +351,7 @@ function Lobby({ state, actions, display }: { state: RoomView; actions: Actions;
 
   return (
     <div className="w-full max-w-5xl mx-auto px-3 sm:px-5 py-4 space-y-4">
-      <SharePanel code={state.code} compact={display} />
+      <SharePanel code={state.code} compact={display} display={display} />
 
       {host && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
@@ -369,7 +383,11 @@ function Lobby({ state, actions, display }: { state: RoomView; actions: Actions;
         </div>
       )}
 
-      {owner && !display ? (
+      {display ? (
+        <div className="rounded-xl bg-[#111B33] border border-sky-500/40 p-4 text-center text-sky-200 font-bold">
+          شاشة العرض جاهزة. اللعبة تبدأ لما صاحب الغرفة يضغط «ابدأ اللعبة» من جهازه.
+        </div>
+      ) : owner ? (
         <OwnerSettings state={state} actions={actions} canStart={canStart} />
       ) : (
         <div className="rounded-xl bg-[#111B33] border border-slate-700/70 p-4 text-center text-slate-300 font-bold">
