@@ -36,13 +36,14 @@ export function attachOnlineRooms(io: Server) {
       room.timer = null;
       const g = room.game;
       if (!g) return;
-      // A tick can chain (resolved → next phase), so run until nothing is due.
-      while (G.tick(g, Date.now())) {
+      const rosters = R.onlineRosters(room);
+      // A tick can chain (resolved -> next phase), so run until nothing is due.
+      while (G.tick(g, Date.now(), rosters)) {
         /* keep advancing */
       }
       schedule(room);
       broadcast(room);
-    }, Math.max(0, deadline - Date.now()) + 25);
+    }, Math.max(0, deadline - Date.now()) + 20);
   };
 
   io.on('connection', (socket: Socket) => {
@@ -56,13 +57,25 @@ export function attachOnlineRooms(io: Server) {
       if (typeof ack === 'function') (ack as Ack)(res);
     };
 
+    /** Lightweight RTT clock sync so every phone unlocks the buzzer at the exact same moment. */
+    socket.on('clock:ping', (_payload: unknown, ack?: unknown) => {
+      reply(ack, { serverNow: Date.now() });
+    });
+
     /** Register an action that needs a joined player. */
-    const on = (event: string, fn: (room: R.Room, player: R.Player, payload: Record<string, unknown>) => Outcome) => {
+    const on = (
+      event: string,
+      fn: (room: R.Room, player: R.Player, payload: Record<string, unknown>) => Outcome
+    ) => {
       socket.on(event, (payload: unknown, ack?: unknown) => {
         try {
           const { room, player } = ctx();
           if (!room || !player) return reply(ack, { error: 'انضم للغرفة أول' });
-          const res = fn(room, player, (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>);
+          const res = fn(
+            room,
+            player,
+            (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>
+          );
           if (res && 'error' in res) return reply(ack, { error: res.error });
           schedule(room);
           broadcast(room);
@@ -95,21 +108,27 @@ export function attachOnlineRooms(io: Server) {
       socket.data = {};
     };
 
-    socket.on('room:join', (payload: { code?: unknown; token?: unknown; name?: unknown } = {}, ack?: unknown) => {
-      const room = R.getRoom(payload?.code);
-      if (!room) return reply(ack, { error: 'الغرفة غير موجودة أو انتهت' });
-      const res = R.joinRoom(room, payload.token, payload.name);
-      if ('error' in res) return reply(ack, res);
-      const already = data().code === room.code && data().token === res.player.token;
-      if (!already) {
-        leaveCurrent();
-        res.player.connected += 1;
-        socket.data = { code: room.code, token: res.player.token } satisfies SocketData;
-        socket.join(room.code);
+    socket.on(
+      'room:join',
+      (
+        payload: { code?: unknown; token?: unknown; name?: unknown; seenIds?: unknown } = {},
+        ack?: unknown
+      ) => {
+        const room = R.getRoom(payload?.code);
+        if (!room) return reply(ack, { error: 'الغرفة غير موجودة أو انتهت' });
+        const res = R.joinRoom(room, payload.token, payload.name, payload.seenIds);
+        if ('error' in res) return reply(ack, res);
+        const already = data().code === room.code && data().token === res.player.token;
+        if (!already) {
+          leaveCurrent();
+          res.player.connected += 1;
+          socket.data = { code: room.code, token: res.player.token } satisfies SocketData;
+          socket.join(room.code);
+        }
+        reply(ack, { ok: true, token: res.player.token, serverNow: Date.now() });
+        broadcast(room);
       }
-      reply(ack, { ok: true, token: res.player.token });
-      broadcast(room);
-    });
+    );
 
     socket.on('room:watch', (payload: { code?: unknown } = {}, ack?: unknown) => {
       const room = R.getRoom(payload?.code);
@@ -117,7 +136,7 @@ export function attachOnlineRooms(io: Server) {
       leaveCurrent();
       socket.data = { code: room.code, display: true } satisfies SocketData;
       socket.join(room.code);
-      reply(ack, { ok: true });
+      reply(ack, { ok: true, serverNow: Date.now() });
       socket.emit('room:state', R.viewFor(room, null));
     });
 
@@ -130,7 +149,7 @@ export function attachOnlineRooms(io: Server) {
     on('game:lobby', ownerOnly((room) => R.backToLobby(room)));
     on(
       'owner:transfer',
-      ownerOnly((room, _player, p) => R.transferOwner(room, p.id)),
+      ownerOnly((room, _player, p) => R.transferOwner(room, p.id))
     );
     on(
       'player:kick',
@@ -145,7 +164,7 @@ export function attachOnlineRooms(io: Server) {
             s.data = {};
           }
         }
-      }),
+      })
     );
 
     on(
@@ -155,29 +174,56 @@ export function attachOnlineRooms(io: Server) {
           const picker = R.currentPicker(room);
           return { error: picker ? `الدور على ${picker.name} يختار الحرف` : 'مو دورك تختار' };
         }
-        return G.pickCell(g, String(p.cellId ?? ''), Date.now(), R.nextFaceoff(room));
-      }),
+        return G.pickCell(g, String(p.cellId ?? ''), Date.now(), R.onlineRosters(room));
+      })
     );
     on(
       'q:buzz',
-      withGame((g, room, player) => (R.isPresenter(room, player) ? { error: 'المقدم ما يضغط الجرس' } : G.buzz(g, player, Date.now()))),
+      withGame((g, room, player) =>
+        R.isPresenter(room, player)
+          ? { error: 'المقدم ما يضغط الجرس' }
+          : G.buzz(g, player, Date.now(), R.onlineRosters(room))
+      )
+    );
+    on(
+      'q:claimSteal',
+      withGame((g, _room, player) => G.claimSteal(g, player))
     );
     on(
       'q:answer',
-      withGame((g, _room, player, p) => G.answer(g, player, String(p.text ?? ''), Date.now())),
+      withGame((g, room, player, p) =>
+        G.answer(g, player, String(p.text ?? ''), Date.now(), R.onlineRosters(room))
+      )
     );
     on(
       'q:judge',
       withGame((g, room, player, p) => {
         if (!R.isPresenter(room, player)) return { error: 'الحكم للمقدم فقط' };
         const answeringId = g.q?.answeringPlayerId;
-        const answeredBy = answeringId ? [...room.players.values()].find((x) => x.id === answeringId) ?? null : null;
+        const answeredBy = answeringId
+          ? [...room.players.values()].find((x) => x.id === answeringId) ?? null
+          : null;
         const team = p.team === 'green' || p.team === 'orange' ? p.team : null;
-        return G.judge(g, p.correct === true, answeredBy, Date.now(), team);
-      }),
+        return G.judge(g, p.correct === true, answeredBy, Date.now(), team, R.onlineRosters(room));
+      })
     );
-    on('q:swap', ownerOnly(withGame((g) => G.swapQuestion(g, Date.now()))));
-    on('q:skip', ownerOnly(withGame((g) => G.skip(g, Date.now()))));
+    on(
+      'q:swap',
+      withGame((g, room, player) => {
+        if (R.isPresenter(room, player)) return G.swapQuestion(g, Date.now());
+        if (g.judging === 'auto') return G.voteSwap(g, player, Date.now());
+        return { error: 'تبديل السؤال بيد المقدم فقط' };
+      })
+    );
+    on(
+      'q:skip',
+      withGame((g, room, player) => {
+        if (!R.isPresenter(room, player)) {
+          return { error: 'تخطي السؤال المباشر متاح للمقدم فقط' };
+        }
+        return G.skip(g, Date.now());
+      })
+    );
   });
 
   const cleanup = setInterval(() => R.cleanupRooms(), 10 * 60 * 1000);

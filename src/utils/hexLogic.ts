@@ -1,5 +1,4 @@
-import { BoardSize, BotDifficulty, HexCell, Team } from '../types/game';
-import { ARABIC_LETTERS } from '../data/questionsBank';
+import { ARABIC_LETTERS, BoardSize, HexCell, Team } from '../types/game';
 
 export function shuffleArray<T>(items: readonly T[]): T[] {
   const copy = [...items];
@@ -11,13 +10,13 @@ export function shuffleArray<T>(items: readonly T[]): T[] {
 }
 
 /**
- * Generates an N x N hexagonal board filled with randomized Arabic letters.
+ * Generates an N x N symmetric hexagonal rhombus board filled with randomized Arabic letters.
  * For 4x4 (16) and 5x5 (25), all letters are strictly unique.
- * For 6x6 (36), all 28 Arabic letters appear once plus 8 popular letters.
+ * For 6x6 (36), all 28 Arabic letters appear once plus 8 distinct letters.
  */
 export function createBoard(size: BoardSize): HexCell[] {
   const totalCells = size * size;
-  let letterPool = shuffleArray(ARABIC_LETTERS);
+  let letterPool: string[] = shuffleArray(ARABIC_LETTERS);
 
   if (totalCells > letterPool.length) {
     const extras = shuffleArray(ARABIC_LETTERS).slice(0, totalCells - letterPool.length);
@@ -43,35 +42,51 @@ export function createBoard(size: BoardSize): HexCell[] {
 }
 
 /**
- * Returns valid 6-neighbor coordinates for a pointy-top odd-r staggered hex grid,
- * where odd rows (row % 2 === 1) are shifted horizontally in the +x direction by +hexWidth/2.
+ * Replaces the Arabic letter of an unanswered neutral cell with a fresh letter
+ * (preferring letters not currently present on neutral cells) so gameplay never stalls on one letter.
  */
+export function replaceCellLetter(cells: HexCell[], targetCellId: string): HexCell[] {
+  const target = cells.find((c) => c.id === targetCellId);
+  if (!target || target.owner !== 'neutral') return cells;
+
+  const activeLetters = new Set(
+    cells.filter((c) => c.id !== targetCellId && c.owner === 'neutral').map((c) => c.letter)
+  );
+  const unusedCandidates = ARABIC_LETTERS.filter(
+    (l) => l !== target.letter && !activeLetters.has(l)
+  );
+  const fallbackCandidates = ARABIC_LETTERS.filter((l) => l !== target.letter);
+  const pool = unusedCandidates.length > 0 ? unusedCandidates : fallbackCandidates;
+  const nextLetter = pool[Math.floor(Math.random() * pool.length)] ?? target.letter;
+
+  return cells.map((c) => (c.id === targetCellId ? { ...c, letter: nextLetter } : c));
+}
+
+/**
+ * Symmetric axial hex-rhombus neighbors:
+ * Each row `r` is shifted horizontally by +r * (hexWidth / 2).
+ * Notice the exact transpose symmetry under (row, col) <-> (col, row):
+ *   [0, -1] <-> [-1, 0]
+ *   [0,  1] <-> [ 1, 0]
+ *   [-1, 1] <-> [ 1,-1]
+ * This guarantees 50.0% vs 50.0% mathematical fairness between Green (top-bottom) and Orange (left-right).
+ */
+const AXIAL_DELTAS: ReadonlyArray<readonly [number, number]> = [
+  [0, -1],
+  [0, 1],
+  [-1, 0],
+  [-1, 1],
+  [1, -1],
+  [1, 0],
+];
+
 export function getHexNeighbors(
   row: number,
   col: number,
   size: BoardSize
 ): Array<{ row: number; col: number }> {
-  const isOdd = row % 2 === 1;
-  const deltas = isOdd
-    ? [
-        [0, -1],
-        [0, 1],
-        [-1, 0],
-        [-1, 1],
-        [1, 0],
-        [1, 1],
-      ]
-    : [
-        [0, -1],
-        [0, 1],
-        [-1, -1],
-        [-1, 0],
-        [1, -1],
-        [1, 0],
-      ];
-
   const neighbors: Array<{ row: number; col: number }> = [];
-  for (const [dr, dc] of deltas) {
+  for (const [dr, dc] of AXIAL_DELTAS) {
     const nr = row + dr;
     const nc = col + dc;
     if (nr >= 0 && nr < size && nc >= 0 && nc < size) {
@@ -82,9 +97,9 @@ export function getHexNeighbors(
 }
 
 /**
- * BFS winning bridge detector.
+ * BFS winning bridge detector on the symmetric Hex Rhombus:
  * - Green connects TOP (row === 0) to BOTTOM (row === size - 1).
- * - Orange connects LEFT/RIGHT edges (col === 0 to col === size - 1).
+ * - Orange connects LEFT/RIGHT slanted edges (col === 0 to col === size - 1).
  * Returns the shortest winning path of cell IDs, or null if no bridge exists.
  */
 export function findWinningPath(
@@ -222,93 +237,4 @@ export function isBoardDeadlocked(cells: HexCell[], size: BoardSize): boolean {
   const greenCost = computeShortestBridgeCost(cells, size, 'green');
   const orangeCost = computeShortestBridgeCost(cells, size, 'orange');
   return greenCost >= UNREACHABLE_COST && orangeCost >= UNREACHABLE_COST;
-}
-
-/**
- * Strategic AI hex selector for the Orange bot (connecting col 0 -> col N-1)
- * against the Green player (connecting row 0 -> row N-1).
- */
-export function pickBotCell(
-  cells: HexCell[],
-  size: BoardSize,
-  difficulty: BotDifficulty
-): HexCell | null {
-  const neutralCells = cells.filter((c) => c.owner === 'neutral');
-  if (neutralCells.length === 0) return null;
-
-  if (difficulty === 'easy' && Math.random() < 0.45) {
-    return neutralCells[Math.floor(Math.random() * neutralCells.length)];
-  }
-
-  const baseBotCost = computeShortestBridgeCost(cells, size, 'orange');
-  const basePlayerCost = computeShortestBridgeCost(cells, size, 'green');
-  const center = (size - 1) / 2;
-
-  let bestScore = -Infinity;
-  let bestCandidates: HexCell[] = [];
-
-  for (const cell of neutralCells) {
-    const simulated = cells.map((c) =>
-      c.id === cell.id ? { ...c, owner: 'orange' as const } : c
-    );
-
-    const newBotCost = computeShortestBridgeCost(simulated, size, 'orange');
-    const newPlayerCost = computeShortestBridgeCost(simulated, size, 'green');
-
-    if (newBotCost === 0) {
-      return cell;
-    }
-
-    const attackGain =
-      baseBotCost < UNREACHABLE_COST && newBotCost < UNREACHABLE_COST
-        ? (baseBotCost - newBotCost) * 14
-        : 0;
-
-    const defenseWeight = basePlayerCost <= 2 ? 22 : 11;
-    const defenseGain =
-      basePlayerCost < UNREACHABLE_COST
-        ? Math.min(newPlayerCost - basePlayerCost, 6) * defenseWeight
-        : 0;
-
-    const neighbors = getHexNeighbors(cell.row, cell.col, size);
-    let ownNeighbors = 0;
-    let oppNeighbors = 0;
-    for (const n of neighbors) {
-      const nCell = cells.find((c) => c.row === n.row && c.col === n.col);
-      if (nCell?.owner === 'orange') ownNeighbors++;
-      if (nCell?.owner === 'green') oppNeighbors++;
-    }
-
-    const centerBonus =
-      (size - (Math.abs(cell.row - center) + Math.abs(cell.col - center))) * 0.9;
-    const noise =
-      difficulty === 'hard'
-        ? Math.random() * 0.6
-        : difficulty === 'medium'
-          ? Math.random() * 3.5
-          : Math.random() * 7;
-
-    const score =
-      attackGain + defenseGain + ownNeighbors * 2.5 + oppNeighbors * 1.4 + centerBonus + noise;
-
-    if (score > bestScore + 0.05) {
-      bestScore = score;
-      bestCandidates = [cell];
-    } else if (Math.abs(score - bestScore) <= 0.05) {
-      bestCandidates.push(cell);
-    }
-  }
-
-  return bestCandidates[Math.floor(Math.random() * bestCandidates.length)] ?? neutralCells[0];
-}
-
-export function getBotAnswerAccuracy(difficulty: BotDifficulty): number {
-  switch (difficulty) {
-    case 'easy':
-      return 0.56;
-    case 'medium':
-      return 0.72;
-    case 'hard':
-      return 0.86;
-  }
 }

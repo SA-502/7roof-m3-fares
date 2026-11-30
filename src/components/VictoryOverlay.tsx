@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { Home, PieChart, RotateCw, Trophy } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Eye, Home, PieChart, RotateCw, Trophy } from 'lucide-react';
 import {
   GameConfig,
   RoundAccuracyStats,
@@ -172,6 +172,8 @@ export const VictoryOverlay: React.FC<VictoryOverlayProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const [inspectingBoard, setInspectingBoard] = useState(false);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -236,15 +238,29 @@ export const VictoryOverlay: React.FC<VictoryOverlayProps> = ({
     winner === 'green' ? config.greenTeamName : config.orangeTeamName;
   const isGreen = winner === 'green';
 
+  if (inspectingBoard) {
+    return (
+      <div className="fixed bottom-5 inset-x-0 z-50 flex justify-center px-4 pointer-events-none">
+        <button
+          type="button"
+          onClick={() => setInspectingBoard(false)}
+          className="pointer-events-auto px-6 py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-[#0B1221] font-display font-black text-sm shadow-2xl cursor-pointer"
+        >
+          العودة لبطاقة الفوز والإحصائيات
+        </button>
+      </div>
+    );
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center p-3 sm:p-4 bg-[#060B16]/78 overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-start justify-center p-3 sm:p-4 bg-[#050A14]/78 backdrop-blur-xs overflow-y-auto">
       <canvas
         ref={canvasRef}
         className="fixed inset-0 pointer-events-none"
         aria-hidden="true"
       />
 
-      <div className="animate-modal-enter relative z-10 w-full max-w-[600px] my-auto rounded-2xl bg-[#111B33] border border-slate-700/80 p-6 sm:p-7 text-center shadow-[0_30px_90px_rgba(0,0,0,0.8)] space-y-5">
+      <div className="studio-card animate-modal-enter relative z-10 w-full max-w-[600px] my-auto rounded-3xl p-6 sm:p-7 text-center space-y-5">
         {/* Winner Header */}
         <div className="flex flex-col items-center gap-2">
           <div
@@ -339,12 +355,21 @@ export const VictoryOverlay: React.FC<VictoryOverlayProps> = ({
           </div>
         </div>
 
+        <button
+          type="button"
+          onClick={() => setInspectingBoard(true)}
+          className="w-full py-2.5 rounded-xl bg-[#091122] border border-slate-700 hover:border-slate-500 text-xs font-bold text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+        >
+          <Eye className="w-4 h-4 text-amber-300" />
+          <span>مشاهدة مسار الفوز على اللوحة</span>
+        </button>
+
         {/* Actions */}
         <div className="flex flex-col sm:flex-row gap-3 pt-1">
           <button
             type="button"
             onClick={onPlayAgain}
-            className="flex-1 py-3.5 px-5 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#0B1221] font-display font-black text-base flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            className="flex-1 py-3.5 px-5 rounded-2xl bg-amber-500 hover:bg-amber-400 text-[#0B1221] font-display font-black text-base flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
           >
             <RotateCw className="w-5 h-5" />
             <span>جولة جديدة</span>
@@ -353,7 +378,7 @@ export const VictoryOverlay: React.FC<VictoryOverlayProps> = ({
           <button
             type="button"
             onClick={onReturnToTitle}
-            className="py-3.5 px-5 rounded-xl bg-[#0D162B] border border-slate-700 hover:border-slate-500 text-slate-200 font-display font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            className="py-3.5 px-5 rounded-2xl bg-[#091122] border border-slate-700 hover:border-slate-500 text-slate-200 font-display font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Home className="w-4 h-4" />
             <span>القائمة الرئيسية</span>

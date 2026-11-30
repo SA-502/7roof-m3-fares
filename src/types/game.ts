@@ -1,29 +1,57 @@
+export const ARABIC_LETTERS = [
+  'أ', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ',
+  'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص',
+  'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق',
+  'ك', 'ل', 'م', 'ن', 'هـ', 'و', 'ي',
+] as const;
+
 export type Team = 'green' | 'orange';
 export type CellOwner = 'neutral' | Team | 'burned';
-export type GameMode = 'host' | 'versus' | 'solo';
+export type GameMode = 'host';
 export type BoardSize = 4 | 5 | 6;
-export type BotDifficulty = 'easy' | 'medium' | 'hard';
 export type GamePhase = 'TITLE' | 'PLAYING' | 'VICTORY';
 export type WinReason = 'bridge' | 'points';
 
-export type QuestionCategory =
-  | 'all'
-  | 'saudi'
+export type RealCategory =
   | 'general'
+  | 'world'
   | 'geography'
-  | 'religion'
-  | 'sports'
   | 'science'
-  | 'riddles';
+  | 'sports'
+  | 'riddles'
+  | 'religion'
+  | 'saudi';
+
+export type QuestionCategory = 'all' | RealCategory;
+
+export const ALL_REAL_CATEGORIES: readonly RealCategory[] = [
+  'general',
+  'world',
+  'geography',
+  'science',
+  'sports',
+  'riddles',
+  'religion',
+  'saudi',
+] as const;
+
+/** Default category mix: balanced general, global, science, sports, riddles, history & Saudi/Gulf. */
+export const DEFAULT_CATEGORIES: RealCategory[] = [...ALL_REAL_CATEGORIES];
+
+/** Preset excluding local Saudi-specific questions for global/Arab sessions. */
+export const GLOBAL_CATEGORIES: RealCategory[] = ALL_REAL_CATEGORIES.filter(
+  (c) => c !== 'saudi'
+);
 
 export interface TriviaQuestion {
   id: string;
   letter: string;
   question: string;
   answer: string;
+  acceptedAnswers?: string[];
   wrongChoices: [string, string, string];
   hint: string;
-  category: Exclude<QuestionCategory, 'all'>;
+  category: RealCategory;
   categoryLabel: string;
   source: 'bank' | 'ai';
 }
@@ -45,10 +73,9 @@ export interface GameConfig {
   orangeTeamName: string;
   mode: GameMode;
   boardSize: BoardSize;
-  category: QuestionCategory;
+  categories: RealCategory[];
   timerSeconds: number;
   timeChallenge: boolean;
-  botDifficulty: BotDifficulty;
 }
 
 export interface RoundScores {

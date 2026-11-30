@@ -5,14 +5,31 @@
   --font-sans: "Tajawal", "Cairo", system-ui, sans-serif;
 }
 
+:root {
+  --bg-studio-deep: #070d19;
+  --bg-studio-base: #0b1324;
+  --bg-surface-1: #101b33;
+  --bg-surface-2: #162443;
+  --bg-surface-3: #1d2f54;
+  --border-subtle: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(148, 163, 184, 0.3);
+  --team-green: #16a34a;
+  --team-green-bright: #22c55e;
+  --team-orange: #ea580c;
+  --team-orange-bright: #fb923c;
+  --accent-gold: #f59e0b;
+  --accent-gold-soft: #fde68a;
+}
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
     font-family: var(--font-sans);
-    background-color: #0b1221;
+    background-color: var(--bg-studio-deep);
     color: #f8fafc;
+    -webkit-tap-highlight-color: transparent;
   }
 
   h1,
@@ -27,10 +44,31 @@
   font-variant-numeric: tabular-nums;
 }
 
+.studio-backdrop {
+  background:
+    radial-gradient(ellipse 80% 55% at 50% 0%, rgba(26, 54, 104, 0.42) 0%, transparent 70%),
+    radial-gradient(circle at 18% 85%, rgba(22, 163, 74, 0.08) 0%, transparent 45%),
+    radial-gradient(circle at 82% 85%, rgba(234, 88, 12, 0.08) 0%, transparent 45%),
+    linear-gradient(180deg, #091121 0%, #070d19 100%);
+}
+
+.studio-card {
+  background: linear-gradient(180deg, rgba(19, 31, 58, 0.94) 0%, rgba(13, 22, 42, 0.96) 100%);
+  border: 1px solid var(--border-subtle);
+  box-shadow:
+    0 18px 40px -16px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.studio-pill {
+  background-color: rgba(16, 27, 51, 0.9);
+  border: 1px solid var(--border-subtle);
+}
+
 @keyframes hexCapturePop {
   0% {
     transform: scale(0.86);
-    opacity: 0.7;
+    opacity: 0.72;
   }
   65% {
     transform: scale(1.06);
@@ -56,12 +94,22 @@
 
 @keyframes modalEnter {
   0% {
-    transform: translateY(10px) scale(0.97);
+    transform: translateY(10px) scale(0.98);
     opacity: 0;
   }
   100% {
     transform: translateY(0) scale(1);
     opacity: 1;
+  }
+}
+
+@keyframes buzzerReadyPulse {
+  0%,
+  100% {
+    box-shadow: 0 12px 30px -6px rgba(245, 158, 11, 0.35);
+  }
+  50% {
+    box-shadow: 0 16px 38px -4px rgba(245, 158, 11, 0.55);
   }
 }
 
@@ -77,10 +125,15 @@
   animation: modalEnter 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+.animate-buzzer-ready {
+  animation: buzzerReadyPulse 1.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-hex-capture,
   .animate-win-pulse,
-  .animate-modal-enter {
+  .animate-modal-enter,
+  .animate-buzzer-ready {
     animation: none !important;
   }
 }

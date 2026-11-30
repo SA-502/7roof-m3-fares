@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bot,
   Flame,
   HelpCircle,
+  Home,
   Paintbrush,
   Shuffle,
   Undo2,
@@ -10,6 +10,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {
+  DEFAULT_CATEGORIES,
   GameConfig,
   GamePhase,
   HexCell,
@@ -24,11 +25,11 @@ import {
 import {
   createBoard,
   findWinningPath,
-  getBotAnswerAccuracy,
   isBoardDeadlocked,
-  pickBotCell,
+  replaceCellLetter,
 } from './utils/hexLogic';
 import { pickBankQuestion } from './data/questionsBank';
+import { loadSeenQuestionIds, recordSeenQuestionId } from './utils/seenQuestions';
 import { soundEngine } from './utils/soundEngine';
 import { TitleScreen } from './components/TitleScreen';
 import { HexBoard } from './components/HexBoard';
@@ -42,10 +43,9 @@ const DEFAULT_CONFIG: GameConfig = {
   orangeTeamName: 'الفريق البرتقالي',
   mode: 'host',
   boardSize: 5,
-  category: 'all',
+  categories: [...DEFAULT_CATEGORIES],
   timerSeconds: 15,
   timeChallenge: false,
-  botDifficulty: 'medium',
 };
 
 function createEmptyAccuracy(): RoundAccuracyStats {
@@ -87,12 +87,11 @@ export default function App() {
   // Active question modal state
   const [selectedCell, setSelectedCell] = useState<HexCell | null>(null);
   const [activeQuestion, setActiveQuestion] = useState<TriviaQuestion | null>(null);
-  const [isStealFromBot, setIsStealFromBot] = useState(false);
   const [isGeneratingAI, setIsGeneratingAI] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
-  // Used questions tracking across session so questions don't repeat
-  const usedQuestionIdsRef = useRef<Set<string>>(new Set());
+  // Persistent anti-repetition tracking across sessions
+  const usedQuestionIdsRef = useRef<Set<string>>(new Set(loadSeenQuestionIds()));
   const usedQuestionTextsRef = useRef<string[]>([]);
 
   // Win state
@@ -106,16 +105,7 @@ export default function App() {
   const [showRules, setShowRules] = useState(false);
   const [history, setHistory] = useState<HistorySnapshot[]>([]);
   const [noticeText, setNoticeText] = useState<string | null>(null);
-
-  // Bot turn live state & safe timer refs
-  const [botStatus, setBotStatus] = useState<string | null>(null);
-  const [botSelectedCellId, setBotSelectedCellId] = useState<string | null>(null);
-  const botTimersRef = useRef<number[]>([]);
   const noticeTimerRef = useRef<number | null>(null);
-  const cellsRef = useRef<HexCell[]>(cells);
-  cellsRef.current = cells;
-  const accuracyRef = useRef<RoundAccuracyStats>(accuracy);
-  accuracyRef.current = accuracy;
 
   const showTransientNotice = useCallback((msg: string) => {
     if (noticeTimerRef.current !== null) {
@@ -128,21 +118,13 @@ export default function App() {
     }, 3200);
   }, []);
 
-  const clearBotTimers = useCallback(() => {
-    botTimersRef.current.forEach((id) => window.clearTimeout(id));
-    botTimersRef.current = [];
-    setBotStatus(null);
-    setBotSelectedCellId(null);
-  }, []);
-
   useEffect(() => {
     return () => {
-      clearBotTimers();
       if (noticeTimerRef.current !== null) {
         window.clearTimeout(noticeTimerRef.current);
       }
     };
-  }, [clearBotTimers]);
+  }, []);
 
   // Global Esc shortcut for Pause/Rules during play
   useEffect(() => {
@@ -152,7 +134,6 @@ export default function App() {
         if (selectedCell) {
           setSelectedCell(null);
           setActiveQuestion(null);
-          setIsStealFromBot(false);
           setAiError(null);
         } else {
           setShowRules((prev) => !prev);
@@ -170,12 +151,10 @@ export default function App() {
   };
 
   const resetBoardForRound = useCallback(
-    (size = config.boardSize, nextRoundNumber?: number) => {
-      clearBotTimers();
+    (size = config.boardSize, nextRoundNumber?: number, startingTurn: Team = 'green') => {
       setCells(createBoard(size));
       setSelectedCell(null);
       setActiveQuestion(null);
-      setIsStealFromBot(false);
       setAiError(null);
       setWinner(null);
       setWinReason('bridge');
@@ -183,7 +162,7 @@ export default function App() {
       setHistory([]);
       setAccuracy(createEmptyAccuracy());
       setEditMode(false);
-      setCurrentTurn('green');
+      setCurrentTurn(startingTurn);
       setShowRules(false);
       setNoticeText(null);
       setPhase('PLAYING');
@@ -192,7 +171,7 @@ export default function App() {
       }
       soundEngine.playShuffle();
     },
-    [clearBotTimers, config.boardSize]
+    [config.boardSize]
   );
 
   const handleStartGame = () => {
@@ -200,17 +179,16 @@ export default function App() {
       ...config,
       showTitle: config.showTitle.trim() || 'حروف مع فارس',
       greenTeamName: config.greenTeamName.trim() || 'الفريق الأخضر',
-      orangeTeamName:
-        config.orangeTeamName.trim() ||
-        (config.mode === 'solo' ? 'الكمبيوتر' : 'الفريق البرتقالي'),
+      orangeTeamName: config.orangeTeamName.trim() || 'الفريق البرتقالي',
+      categories:
+        config.categories.length > 0 ? config.categories : [...DEFAULT_CATEGORIES],
     };
     setConfig(cleanConfig);
     setScores({ greenWins: 0, orangeWins: 0, roundNumber: 1 });
-    resetBoardForRound(cleanConfig.boardSize);
+    resetBoardForRound(cleanConfig.boardSize, 1, 'green');
   };
 
   const handleReturnToTitle = () => {
-    clearBotTimers();
     setSelectedCell(null);
     setActiveQuestion(null);
     setShowRules(false);
@@ -246,7 +224,6 @@ export default function App() {
         }
       }
 
-      // Check deadlock when burned/vanished cells block BOTH teams from connecting
       if (isBoardDeadlocked(updatedCells, config.boardSize)) {
         let gCount = 0;
         let oCount = 0;
@@ -261,7 +238,6 @@ export default function App() {
           return 'VICTORY';
         }
 
-        // Exact tie in deadlock: restore burned cells back to playable so the match never freezes
         const hasBurned = updatedCells.some((c) => c.owner === 'burned');
         if (hasBurned) {
           showTransientNotice(
@@ -280,33 +256,32 @@ export default function App() {
   );
 
   const openQuestionForCell = useCallback(
-    (cell: HexCell, stealFromBot = false) => {
+    (cell: HexCell) => {
       const q = pickBankQuestion(
         cell.letter,
-        config.category,
+        config.categories,
         usedQuestionIdsRef.current
       );
       if (!q) return;
 
       usedQuestionIdsRef.current.add(q.id);
+      recordSeenQuestionId(q.id);
       usedQuestionTextsRef.current.push(q.question);
 
       setSelectedCell(cell);
       setActiveQuestion(q);
-      setIsStealFromBot(stealFromBot);
       setAiError(null);
     },
-    [config.category]
+    [config.categories]
   );
 
   const handleCellClick = (cell: HexCell) => {
     if (phase !== 'PLAYING' || showRules) return;
-    if (config.mode === 'solo' && currentTurn === 'orange' && !editMode) return;
 
     soundEngine.playHexClick();
 
     // Host Quick-Paint direct coloring mode (cycles neutral -> green -> orange -> neutral)
-    if (editMode && config.mode === 'host') {
+    if (editMode) {
       const nextOwner: HexCell['owner'] =
         cell.owner === 'neutral' || cell.owner === 'burned'
           ? 'green'
@@ -330,7 +305,7 @@ export default function App() {
     }
 
     if (cell.owner !== 'neutral') return;
-    openQuestionForCell(cell, false);
+    openQuestionForCell(cell);
   };
 
   const handleResolveQuestion = (payload: QuestionOutcomePayload) => {
@@ -338,11 +313,9 @@ export default function App() {
 
     const targetCellId = selectedCell.id;
     const targetLetter = selectedCell.letter;
-    const wasStealFromBot = isStealFromBot;
 
     setSelectedCell(null);
     setActiveQuestion(null);
-    setIsStealFromBot(false);
     setAiError(null);
 
     const nextAccuracy = applyAttemptsToAccuracy(accuracy, payload.attempts);
@@ -361,12 +334,8 @@ export default function App() {
         return;
       }
       setCells(checked);
-
-      if (config.mode === 'solo') {
-        setCurrentTurn(wasStealFromBot ? 'green' : 'orange');
-      } else {
-        setCurrentTurn(awardedTeam === 'green' ? 'orange' : 'green');
-      }
+      // Team that lost the cell gets to pick the next letter
+      setCurrentTurn(awardedTeam === 'green' ? 'orange' : 'green');
     } else if (payload.result === 'burned') {
       setHistory((prev) => [...prev.slice(-20), { cells, currentTurn, accuracy }]);
       const updated = cells.map((c) =>
@@ -380,18 +349,14 @@ export default function App() {
         return;
       }
       setCells(checked);
-
-      if (config.mode === 'solo') {
-        setCurrentTurn(wasStealFromBot ? 'green' : 'orange');
-      } else {
-        setCurrentTurn((prev) => (prev === 'green' ? 'orange' : 'green'));
-      }
+      setCurrentTurn((prev) => (prev === 'green' ? 'orange' : 'green'));
     } else {
-      if (config.mode === 'solo') {
-        setCurrentTurn(wasStealFromBot ? 'green' : 'orange');
-      } else {
-        setCurrentTurn((prev) => (prev === 'green' ? 'orange' : 'green'));
-      }
+      // Unanswered / skipped: refresh the cell's letter so gameplay never stalls on one letter
+      setHistory((prev) => [...prev.slice(-20), { cells, currentTurn, accuracy }]);
+      const refreshed = replaceCellLetter(cells, targetCellId);
+      setCells(refreshed);
+      showTransientNotice(`تغيّر حرف الخلية لعدم حسم السؤال — الدور للفريق الآخر.`);
+      setCurrentTurn((prev) => (prev === 'green' ? 'orange' : 'green'));
     }
   };
 
@@ -400,11 +365,12 @@ export default function App() {
     setAiError(null);
     const nextQ = pickBankQuestion(
       selectedCell.letter,
-      config.category,
+      config.categories,
       usedQuestionIdsRef.current
     );
     if (nextQ) {
       usedQuestionIdsRef.current.add(nextQ.id);
+      recordSeenQuestionId(nextQ.id);
       usedQuestionTextsRef.current.push(nextQ.question);
       setActiveQuestion(nextQ);
       soundEngine.playHexClick();
@@ -422,8 +388,8 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           letter: selectedCell.letter,
-          category: config.category,
-          excludeQuestions: usedQuestionTextsRef.current.slice(-10),
+          categories: config.categories,
+          excludeQuestions: usedQuestionTextsRef.current.slice(-12),
         }),
       });
 
@@ -451,7 +417,6 @@ export default function App() {
 
   const handleUndo = () => {
     if (history.length === 0) return;
-    clearBotTimers();
     const last = history[history.length - 1];
     setCells(last.cells);
     setCurrentTurn(last.currentTurn);
@@ -462,101 +427,6 @@ export default function App() {
     setPhase('PLAYING');
     soundEngine.playHexClick();
   };
-
-  // Solo Mode: Automated Strategic Bot Turn (safe against re-triggering on setCells!)
-  useEffect(() => {
-    if (
-      phase !== 'PLAYING' ||
-      config.mode !== 'solo' ||
-      currentTurn !== 'orange' ||
-      selectedCell !== null ||
-      showRules
-    ) {
-      return;
-    }
-
-    const currentBoard = cellsRef.current;
-    const botChoice = pickBotCell(currentBoard, config.boardSize, config.botDifficulty);
-    if (!botChoice) {
-      setCurrentTurn('green');
-      return;
-    }
-
-    setBotStatus(`${config.orangeTeamName} يدرس اللوحة ويختار حرفاً استراتيجياً...`);
-
-    const t1 = window.setTimeout(() => {
-      soundEngine.playHexClick();
-      setBotSelectedCellId(botChoice.id);
-      setBotStatus(
-        `${config.orangeTeamName} اختار حرف «${botChoice.letter}» ويفكر في الإجابة...`
-      );
-    }, 750);
-
-    const t2 = window.setTimeout(() => {
-      const accuracyRate = getBotAnswerAccuracy(config.botDifficulty);
-      const botSucceeded = Math.random() < accuracyRate;
-      const latestBoard = cellsRef.current;
-      const latestAcc = accuracyRef.current;
-
-      setBotSelectedCellId(null);
-      setBotStatus(null);
-
-      if (botSucceeded) {
-        soundEngine.playCorrect();
-        const nextAcc = applyAttemptsToAccuracy(latestAcc, [
-          { team: 'orange', outcome: 'correct' },
-        ]);
-        setAccuracy(nextAcc);
-        setHistory((prev) => [
-          ...prev.slice(-20),
-          { cells: latestBoard, currentTurn: 'orange', accuracy: latestAcc },
-        ]);
-
-        const updated = latestBoard.map((c) =>
-          c.id === botChoice.id ? { ...c, owner: 'orange' as const } : c
-        );
-
-        const checked = checkBoardOutcome(updated, 'orange');
-        if (checked === 'VICTORY') {
-          setCells(updated);
-          return;
-        }
-        setCells(checked);
-        showTransientNotice(
-          `أجاب ${config.orangeTeamName} بنجاح واستحوذ على حرف «${botChoice.letter}»!`
-        );
-        // Immediately hand turn back to Green so effect never re-runs for Orange
-        setCurrentTurn('green');
-      } else {
-        // Bot missed -> Record wrong attempt for Bot and open Steal Opportunity for Player!
-        soundEngine.playSteal();
-        const nextAcc = applyAttemptsToAccuracy(latestAcc, [
-          { team: 'orange', outcome: 'wrong' },
-        ]);
-        setAccuracy(nextAcc);
-        openQuestionForCell(botChoice, true);
-      }
-    }, 1850);
-
-    botTimersRef.current = [t1, t2];
-
-    return () => {
-      clearBotTimers();
-    };
-  }, [
-    phase,
-    config.mode,
-    config.boardSize,
-    config.botDifficulty,
-    config.orangeTeamName,
-    currentTurn,
-    selectedCell,
-    showRules,
-    checkBoardOutcome,
-    openQuestionForCell,
-    showTransientNotice,
-    clearBotTimers,
-  ]);
 
   const { greenCount, orangeCount, burnedCount } = useMemo(() => {
     let g = 0;
@@ -580,93 +450,71 @@ export default function App() {
     );
   }
 
-  const modeLabel =
-    config.mode === 'host'
-      ? 'وضع المقدم'
-      : config.mode === 'versus'
-        ? 'تحدي فريقين'
-        : 'ضد الكمبيوتر';
+  const nextPickerTeamName =
+    currentTurn === 'green' ? config.greenTeamName : config.orangeTeamName;
 
-  const statusText = botStatus
-    ? botStatus
-    : noticeText
-      ? noticeText
-      : editMode
-        ? 'وضع التلوين اليدوي مفعّل: انقر على أي خلية لتغيير لونها مباشرة'
-        : config.mode === 'host'
-          ? 'اختر أي حرف من اللوحة لطرح السؤال على الفريقين'
-          : config.mode === 'solo'
-            ? `دورك يا ${config.greenTeamName}: اختر حرفاً لبناء مسارك من الأعلى للأسفل`
-            : `الدور المقترح لاختيار الحرف: ${
-                currentTurn === 'green' ? config.greenTeamName : config.orangeTeamName
-              }`;
+  const statusText = noticeText
+    ? noticeText
+    : editMode
+      ? 'وضع التلوين اليدوي مفعّل: انقر على أي خلية لتغيير لونها مباشرة'
+      : `دور اختيار الحرف الآن: ${nextPickerTeamName}`;
 
   return (
-    <div className="relative h-screen w-full overflow-hidden bg-[#0B1221] flex flex-col select-none">
-      {/* Subtle Studio Spotlight Background Glow */}
-      <div
-        className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_50%_38%,_rgba(30,58,110,0.34)_0%,_rgba(11,18,33,0.98)_72%)]"
-        aria-hidden="true"
-      />
-
+    <div className="studio-backdrop relative h-[100dvh] w-full overflow-hidden flex flex-col select-none">
       {/* Top Studio HUD Header */}
-      <header className="relative z-20 shrink-0 px-3 sm:px-6 py-2.5 lg:py-3 border-b border-slate-800/80 bg-[#0D162B]/90 flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-4 gap-y-2">
-        {/* Zone 1: Show Title & Mode */}
+      <header className="relative z-20 shrink-0 px-3 sm:px-6 py-2.5 border-b border-slate-800/80 bg-[#0A1224]/92 flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-4 gap-y-2">
         <div className="order-1 flex items-center gap-2.5 min-w-0 flex-1 lg:flex-none">
           <button
             type="button"
-            onClick={() => setShowRules(true)}
-            className="font-display font-black text-lg sm:text-xl text-white hover:text-amber-300 transition-colors truncate cursor-pointer"
+            onClick={handleReturnToTitle}
+            title="العودة للقائمة الرئيسية"
+            className="w-9 h-9 rounded-xl bg-[#13203B] border border-slate-700 hover:border-amber-400 text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
           >
-            {config.showTitle}
+            <Home className="w-4 h-4" />
           </button>
-          <span className="hidden md:inline text-slate-600" aria-hidden="true">
-            ·
+          <span className="font-display font-black text-lg sm:text-xl text-white truncate">
+            {config.showTitle}
           </span>
+          <span className="hidden md:inline text-slate-600">·</span>
           <span className="hidden md:inline text-xs font-medium text-slate-400 whitespace-nowrap">
-            {modeLabel}
+            شاشة واحدة مع مقدّم
           </span>
           {config.timeChallenge && (
-            <>
-              <span className="hidden lg:inline text-slate-600" aria-hidden="true">
-                ·
-              </span>
-              <span className="hidden lg:inline-flex items-center gap-1 text-xs font-bold text-rose-400 whitespace-nowrap">
-                <Flame className="w-3.5 h-3.5" />
-                تحدي {config.timerSeconds}ث
-              </span>
-            </>
+            <span className="hidden lg:inline-flex items-center gap-1 text-xs font-bold text-rose-400 whitespace-nowrap">
+              <Flame className="w-3.5 h-3.5" />
+              تحدي {config.timerSeconds}ث
+            </span>
           )}
         </div>
 
-        {/* Zone 2: Live Broadcast Scoreboard */}
+        {/* Live Broadcast Scoreboard */}
         <div className="order-3 lg:order-2 w-full lg:w-auto flex items-center justify-center gap-3 sm:gap-5 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="text-left">
-              <div className="text-xs font-bold text-emerald-400 max-w-[110px] truncate">
+              <div className="text-xs font-bold text-emerald-400 max-w-[115px] truncate">
                 ↕ {config.greenTeamName}
               </div>
               <div className="text-[11px] text-slate-400 tabular-nums">
                 {greenCount} خلية
               </div>
             </div>
-            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white font-display font-black text-lg tabular-nums flex items-center justify-center shadow-[0_0_16px_rgba(22,163,74,0.35)]">
+            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white font-display font-black text-lg tabular-nums flex items-center justify-center">
               {scores.greenWins}
             </div>
           </div>
 
           <div className="text-center px-1">
-            <div className="text-[11px] text-amber-400 font-bold tabular-nums">
+            <div className="text-[11px] text-amber-400 font-display font-bold tabular-nums">
               جولة {scores.roundNumber}
             </div>
           </div>
 
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-orange-600 text-white font-display font-black text-lg tabular-nums flex items-center justify-center shadow-[0_0_16px_rgba(234,88,12,0.35)]">
+            <div className="w-9 h-9 rounded-xl bg-orange-600 text-white font-display font-black text-lg tabular-nums flex items-center justify-center">
               {scores.orangeWins}
             </div>
             <div className="text-right">
-              <div className="text-xs font-bold text-orange-400 max-w-[110px] truncate">
+              <div className="text-xs font-bold text-orange-400 max-w-[115px] truncate">
                 ↔ {config.orangeTeamName}
               </div>
               <div className="text-[11px] text-slate-400 tabular-nums">
@@ -676,26 +524,24 @@ export default function App() {
           </div>
         </div>
 
-        {/* Zone 3: Functional Game Controls */}
+        {/* Functional Game Controls */}
         <div className="order-2 lg:order-3 flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {config.mode === 'host' && (
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playHexClick();
-                setEditMode((v) => !v);
-              }}
-              title="وضع التلوين اليدوي للمقدم"
-              className={`h-9 px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                editMode
-                  ? 'bg-amber-500 text-[#0B1221] border-amber-300'
-                  : 'bg-[#13203B] text-slate-300 border-slate-700 hover:border-slate-500'
-              }`}
-            >
-              <Paintbrush className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">تلوين يدوي</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playHexClick();
+              setEditMode((v) => !v);
+            }}
+            title="وضع التلوين اليدوي للمقدّم"
+            className={`h-9 px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              editMode
+                ? 'bg-amber-500 text-[#0B1221] border-amber-300'
+                : 'bg-[#13203B] text-slate-300 border-slate-700 hover:border-slate-500'
+            }`}
+          >
+            <Paintbrush className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">تلوين يدوي</span>
+          </button>
 
           <button
             type="button"
@@ -710,7 +556,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => resetBoardForRound(config.boardSize)}
+            onClick={() => resetBoardForRound(config.boardSize, scores.roundNumber, currentTurn)}
             title="خلط الحروف وإعادة الجولة"
             aria-label="خلط الحروف وإعادة الجولة"
             className="w-9 h-9 rounded-xl bg-[#13203B] border border-slate-700 hover:border-slate-500 text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
@@ -725,9 +571,12 @@ export default function App() {
             aria-label={muted ? 'تشغيل الصوت' : 'كتم الصوت'}
             className="w-9 h-9 rounded-xl bg-[#13203B] border border-slate-700 hover:border-slate-500 text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
           >
-            {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+            {muted ? (
+              <VolumeX className="w-4 h-4 text-rose-400" />
+            ) : (
+              <Volume2 className="w-4 h-4" />
+            )}
           </button>
-
 
           <button
             type="button"
@@ -741,17 +590,18 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Unobstructed Hexagonal Stage */}
+      {/* Main Symmetric Hexagonal Stage */}
       <main className="relative z-10 flex-1 min-h-0 flex flex-col items-center justify-center px-3 sm:px-6 py-3 gap-2">
-        <div className="shrink-0 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold text-slate-300 text-center min-h-[24px]">
-          {botStatus && <Bot className="w-4 h-4 text-orange-400 shrink-0" />}
+        <div className="shrink-0 flex items-center justify-center gap-2 text-xs sm:text-sm font-display font-bold text-slate-200 text-center min-h-[26px]">
           <span
             className={
               editMode
                 ? 'text-amber-300'
                 : noticeText
                   ? 'text-amber-200'
-                  : ''
+                  : currentTurn === 'green'
+                    ? 'text-emerald-300'
+                    : 'text-orange-300'
             }
           >
             {statusText}
@@ -764,28 +614,23 @@ export default function App() {
             size={config.boardSize}
             greenTeamName={config.greenTeamName}
             orangeTeamName={config.orangeTeamName}
-            selectedCellId={selectedCell?.id ?? botSelectedCellId}
+            selectedCellId={selectedCell?.id ?? null}
             winningPath={winningPath}
             winner={winner}
             editMode={editMode}
-            disabled={
-              phase !== 'PLAYING' ||
-              selectedCell !== null ||
-              (config.mode === 'solo' && currentTurn === 'orange' && !editMode)
-            }
+            disabled={phase !== 'PLAYING' || selectedCell !== null}
             onCellClick={handleCellClick}
           />
         </div>
       </main>
 
-      {/* Active Question & Buzzer Modal */}
+      {/* Active Presenter Question Modal */}
       {selectedCell && activeQuestion && (
         <QuestionModal
           cell={selectedCell}
           question={activeQuestion}
           config={config}
           initialTurn={currentTurn}
-          isStealFromBot={isStealFromBot}
           isGeneratingAI={isGeneratingAI}
           aiError={aiError}
           onSwapBankQuestion={handleSwapBankQuestion}
@@ -794,7 +639,6 @@ export default function App() {
           onClose={() => {
             setSelectedCell(null);
             setActiveQuestion(null);
-            setIsStealFromBot(false);
             setAiError(null);
           }}
         />
@@ -812,7 +656,13 @@ export default function App() {
           scores={scores}
           accuracy={accuracy}
           config={config}
-          onPlayAgain={() => resetBoardForRound(config.boardSize, scores.roundNumber + 1)}
+          onPlayAgain={() =>
+            resetBoardForRound(
+              config.boardSize,
+              scores.roundNumber + 1,
+              winner === 'green' ? 'orange' : 'green'
+            )
+          }
           onReturnToTitle={handleReturnToTitle}
         />
       )}
@@ -822,7 +672,7 @@ export default function App() {
         <RulesModal
           config={config}
           onResume={() => setShowRules(false)}
-          onRestartRound={() => resetBoardForRound(config.boardSize)}
+          onRestartRound={() => resetBoardForRound(config.boardSize, scores.roundNumber, 'green')}
           onReturnToTitle={handleReturnToTitle}
         />
       )}

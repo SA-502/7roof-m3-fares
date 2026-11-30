@@ -1,32 +1,41 @@
-import { QuestionCategory, RawQuestion, TriviaQuestion } from '../types/game';
+import {
+  ALL_REAL_CATEGORIES,
+  ARABIC_LETTERS,
+  QuestionCategory,
+  RawQuestion,
+  RealCategory,
+  TriviaQuestion,
+} from '../types/game';
 import { EXTRA_QUESTIONS } from './questionsExtra';
+import { WORLD_QUESTIONS } from './questionsWorld';
 
-export const ARABIC_LETTERS = [
-  'أ', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ',
-  'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص',
-  'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق',
-  'ك', 'ل', 'م', 'ن', 'هـ', 'و', 'ي',
-] as const;
+export { ARABIC_LETTERS };
+
+export const REAL_CATEGORY_META: Array<{ id: RealCategory; label: string }> = [
+  { id: 'general', label: 'ثقافة عامة' },
+  { id: 'world', label: 'ثقافة عالمية وفنون' },
+  { id: 'geography', label: 'تاريخ وجغرافيا' },
+  { id: 'science', label: 'علوم وتقنية' },
+  { id: 'sports', label: 'رياضة عالمية وعربية' },
+  { id: 'riddles', label: 'ألغاز ذكية' },
+  { id: 'religion', label: 'دين وسيرة' },
+  { id: 'saudi', label: 'السعودية والخليج' },
+];
 
 export const CATEGORIES: Array<{ id: QuestionCategory; label: string }> = [
   { id: 'all', label: 'جميع التصنيفات' },
-  { id: 'saudi', label: 'السعودية والخليج' },
-  { id: 'general', label: 'ثقافة عامة' },
-  { id: 'geography', label: 'تاريخ وجغرافيا' },
-  { id: 'religion', label: 'دين وسيرة' },
-  { id: 'sports', label: 'رياضة' },
-  { id: 'science', label: 'علوم وطبيعة' },
-  { id: 'riddles', label: 'ألغاز وفوازير' },
+  ...REAL_CATEGORY_META,
 ];
 
-const CATEGORY_MAP: Record<Exclude<QuestionCategory, 'all'>, string> = {
-  saudi: 'السعودية والخليج',
+const CATEGORY_MAP: Record<RealCategory, string> = {
   general: 'ثقافة عامة',
+  world: 'ثقافة عالمية وفنون',
   geography: 'تاريخ وجغرافيا',
+  science: 'علوم وتقنية',
+  sports: 'رياضة عالمية وعربية',
+  riddles: 'ألغاز ذكية',
   religion: 'دين وسيرة',
-  sports: 'رياضة',
-  science: 'علوم وطبيعة',
-  riddles: 'ألغاز وفوازير',
+  saudi: 'السعودية والخليج',
 };
 
 const RAW_QUESTIONS: RawQuestion[] = [
@@ -401,11 +410,11 @@ const RAW_QUESTIONS: RawQuestion[] = [
   },
   {
     letter: 'ذ',
-    question: 'محصول زراعي أصفر الحبوب يُصنع منه الفشار وزيت الطهي؟',
-    answer: 'ذرة',
-    wrongChoices: ['ذبيحة', 'ذيل', 'ذراع'],
-    hint: 'تُشوى على الفحم وتُؤكل في المتنزهات.',
-    category: 'general',
+    question: 'غزوة نبوية في نجد سُمّيت بذلك لأن الصحابة لفّوا الخرق على أقدامهم من وعورة الطريق؟',
+    answer: 'ذات الرقاع',
+    wrongChoices: ['ذات السلاسل', 'ذو العشيرة', 'ذو أمر'],
+    hint: 'شُرعت فيها صلاة الخوف على المشهور.',
+    category: 'religion',
   },
 
   // ===================== حرف ر =====================
@@ -1207,13 +1216,18 @@ const RAW_QUESTIONS: RawQuestion[] = [
   },
 ];
 
-const ALL_RAW: RawQuestion[] = [...RAW_QUESTIONS, ...EXTRA_QUESTIONS];
+const ALL_RAW: RawQuestion[] = [
+  ...RAW_QUESTIONS,
+  ...EXTRA_QUESTIONS,
+  ...WORLD_QUESTIONS,
+];
 
 export const QUESTIONS_BANK: TriviaQuestion[] = ALL_RAW.map((q, index) => ({
   id: `bank-${q.letter}-${index}`,
   letter: q.letter,
   question: q.question,
   answer: q.answer,
+  acceptedAnswers: q.acceptedAnswers,
   wrongChoices: q.wrongChoices,
   hint: q.hint,
   category: q.category,
@@ -1223,12 +1237,12 @@ export const QUESTIONS_BANK: TriviaQuestion[] = ALL_RAW.map((q, index) => ({
 
 /**
  * Normalizes Arabic text for forgiving answer comparison:
- * strips tashkeel, normalizes alef/yaa/taa marbuta, collapses whitespace, and strips leading "ال".
+ * strips tashkeel/tatweel, unifies alef/yaa/taa marbuta, removes punctuation, and collapses spaces.
  */
 export function normalizeArabicText(input: string): string {
   return input
     .trim()
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, '') // remove tashkeel & tatweel
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
     .replace(/[أإآ]/g, 'ا')
     .replace(/ة/g, 'ه')
     .replace(/ى/g, 'ي')
@@ -1237,39 +1251,119 @@ export function normalizeArabicText(input: string): string {
     .trim();
 }
 
-// Normalized first words that are too generic to count as a full answer on their own.
-const GENERIC_FIRST_WORDS = new Set([
-  'كره', 'ضربه', 'سباق', 'شبه', 'خط', 'غار', 'شاره', 'بيت', 'ليله', 'وادي', 'محمد', 'ذو', 'ذات',
+function stripAlWord(word: string): string {
+  return word.startsWith('ال') && word.length > 3 ? word.slice(2) : word;
+}
+
+function stripAlAllWords(normalized: string): string {
+  return normalized
+    .split(' ')
+    .filter(Boolean)
+    .map(stripAlWord)
+    .join(' ');
+}
+
+/**
+ * Words that are generic prefixes/titles/geographical nouns and MUST NEVER count
+ * on their own as a valid match for a multi-word answer.
+ */
+const GENERIC_SINGLE_WORDS = new Set([
+  'ابو', 'ابي', 'ام', 'ابن', 'بنت', 'بن', 'بنو', 'بني', 'عبد', 'ذو', 'ذات', 'ال',
+  'بحر', 'نهر', 'جبل', 'مضيق', 'خليج', 'جزيره', 'شبه', 'قاره', 'صحراء', 'واحه', 'وادي',
+  'حفر', 'خميس', 'دومه', 'ظهران', 'حجر', 'ربع', 'غار', 'مسجد', 'جامع', 'سوره', 'غزوه',
+  'معركه', 'صلح', 'حرب', 'فتح', 'قصر', 'برج', 'قلعه', 'سور', 'قناه', 'كاس', 'كره',
+  'ضربه', 'ركله', 'سباق', 'دوره', 'ليله', 'يوم', 'عيد', 'شهر', 'نبي', 'ملك', 'شيخ',
+  'امير', 'امام', 'مدينه', 'مملكه', 'جمهوريه', 'اتحاد', 'نادي', 'شاره', 'خط', 'بيت',
+  'راس', 'بئر', 'عين', 'ثنيه', 'غسيل', 'ذاكره', 'صانع', 'شباك', 'ثوره', 'ثمن', 'جراند',
 ]);
 
-export function isArabicAnswerMatch(userInput: string, correctAnswer: string): boolean {
-  const normUser = normalizeArabicText(userInput);
-  const normCorrect = normalizeArabicText(correctAnswer);
-  if (!normUser || !normCorrect) return false;
+/** Common given names where the famous second word (surname) is sufficient on its own (e.g. ميسي, صلاح). */
+const GIVEN_NAMES_ALLOWING_SURNAME = new Set([
+  'ليونيل', 'محمد', 'كريستيانو', 'توماس', 'البرت', 'اسحاق', 'ليوناردو', 'وليام', 'ويليام',
+  'تشارلز', 'نيلسون', 'ماري', 'نيكولا', 'غاليليو', 'فاسكو', 'كريستوفر', 'الكسندر', 'لويس',
+  'زين', 'دييغو', 'جيانلويجي', 'جانلويجي', 'يوهان', 'يوسين', 'ستيف', 'ستيفن', 'شارلي',
+  'تشارلي', 'دميتري', 'ثيودور', 'صامويل', 'غاريث', 'غابرييل', 'يوليوس', 'جيمس',
+]);
 
-  if (normUser === normCorrect) return true;
+/** Honorific second words where the first word alone is famous and unambiguous (e.g. مكة المكرمة -> مكة). */
+const HONORIFIC_SECOND_WORDS = new Set([
+  'مكرمه', 'منوره', 'كريم', 'شريف', 'مبارك', 'عظيم', 'مقدس', 'رومي', 'فارسي', 'صديق',
+]);
 
-  const stripAl = (s: string) => (s.startsWith('ال') && s.length > 3 ? s.slice(2) : s);
-  const userNoAl = stripAl(normUser);
-  const correctNoAl = stripAl(normCorrect);
+function matchesSingleCandidate(userClean: string, targetClean: string): boolean {
+  if (!userClean || !targetClean) return false;
+  if (userClean === targetClean) return true;
 
-  if (userNoAl === correctNoAl) return true;
+  const userNoAl = stripAlAllWords(userClean);
+  const targetNoAl = stripAlAllWords(targetClean);
+  if (!userNoAl || !targetNoAl) return false;
+  if (userNoAl === targetNoAl) return true;
 
-  // Allow matching the first significant word if the answer is a multi-word famous name (e.g. "عمر" for "عمر بن الخطاب", "مكة" for "مكة المكرمة"),
-  // but not when that first word is generic and shared by many answers ("كرة" would otherwise match "كرة السلة" and "كرة القدم").
-  const correctWords = correctNoAl.split(' ');
+  // Safe 1-character typo forgiveness on full answers of 5+ chars
+  if (targetNoAl.length >= 5 && editDistanceAtMost1(userNoAl, targetNoAl)) {
+    return true;
+  }
+
+  const userWords = userNoAl.split(' ');
+  const targetWords = targetNoAl.split(' ');
+
+  // 1. Two-word core prefix on 3+ word names (e.g. "أبو بكر" for "أبو بكر الصديق")
   if (
-    correctWords.length >= 2 &&
-    userNoAl.length >= 3 &&
-    userNoAl === correctWords[0] &&
-    !GENERIC_FIRST_WORDS.has(correctWords[0])
+    targetWords.length >= 3 &&
+    userWords.length === 2 &&
+    userWords[0] === targetWords[0] &&
+    userWords[1] === targetWords[1] &&
+    !['بن', 'بنت', 'ابو', 'ابي', 'عبد', 'ذو', 'ذات'].includes(userWords[1])
   ) {
     return true;
   }
 
-  // One wrong, missing or extra letter is forgiven on answers of 5+ letters (phone typing).
-  if (correctNoAl.length >= 5 && editDistanceAtMost1(userNoAl, correctNoAl)) return true;
+  // 2. Single-word famous name when followed by بن / بنت or an honorific adjective
+  //    (e.g. "عمر" for "عمر بن الخطاب", "خالد" for "خالد بن الوليد", "مكة" for "مكة المكرمة")
+  if (
+    targetWords.length >= 2 &&
+    userWords.length === 1 &&
+    userWords[0].length >= 3 &&
+    userWords[0] === targetWords[0] &&
+    !GENERIC_SINGLE_WORDS.has(targetWords[0]) &&
+    (targetWords[1] === 'بن' ||
+      targetWords[1] === 'بنت' ||
+      HONORIFIC_SECOND_WORDS.has(targetWords[1]))
+  ) {
+    return true;
+  }
 
+  // 3. Famous surname on two-word person names (e.g. "ميسي" for "ليونيل ميسي", "صلاح" for "محمد صلاح")
+  if (
+    targetWords.length === 2 &&
+    userWords.length === 1 &&
+    userWords[0].length >= 4 &&
+    GIVEN_NAMES_ALLOWING_SURNAME.has(targetWords[0]) &&
+    !GENERIC_SINGLE_WORDS.has(targetWords[1]) &&
+    (userWords[0] === targetWords[1] ||
+      (targetWords[1].length >= 5 && editDistanceAtMost1(userWords[0], targetWords[1])))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function isArabicAnswerMatch(
+  userInput: string,
+  correctAnswer: string,
+  acceptedAnswers?: readonly string[]
+): boolean {
+  const normUser = normalizeArabicText(userInput);
+  if (!normUser) return false;
+
+  const candidates = [correctAnswer, ...(acceptedAnswers ?? [])];
+  for (const candidate of candidates) {
+    const normCandidate = normalizeArabicText(candidate);
+    if (matchesSingleCandidate(normUser, normCandidate)) {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -1297,36 +1391,41 @@ function editDistanceAtMost1(a: string, b: string): boolean {
 }
 
 /**
- * Selects an unused question from the built-in bank for the requested letter and category.
- * Falls back to other categories for the same letter if the chosen category is exhausted.
+ * Selects an unused question from the built-in bank for the requested letter and selected categories.
+ * Strictly prioritizes unused questions in the chosen categories, then recycles within chosen categories
+ * before ever touching unselected categories (so unchecked categories stay excluded!).
  */
 export function pickBankQuestion(
   letter: string,
-  category: QuestionCategory,
+  categories: QuestionCategory | readonly RealCategory[],
   usedIds: Set<string>
 ): TriviaQuestion | null {
   const forLetter = QUESTIONS_BANK.filter((q) => q.letter === letter);
   if (forLetter.length === 0) return null;
 
-  const inCategoryUnused =
-    category === 'all'
-      ? forLetter.filter((q) => !usedIds.has(q.id))
-      : forLetter.filter((q) => q.category === category && !usedIds.has(q.id));
+  const allowedSet: Set<RealCategory> =
+    typeof categories === 'string'
+      ? categories === 'all'
+        ? new Set(ALL_REAL_CATEGORIES)
+        : new Set([categories])
+      : categories.length > 0
+        ? new Set(categories)
+        : new Set(ALL_REAL_CATEGORIES);
 
-  if (inCategoryUnused.length > 0) {
-    return inCategoryUnused[Math.floor(Math.random() * inCategoryUnused.length)];
+  const inAllowed = forLetter.filter((q) => allowedSet.has(q.category));
+  const inAllowedUnused = inAllowed.filter((q) => !usedIds.has(q.id));
+
+  if (inAllowedUnused.length > 0) {
+    return inAllowedUnused[Math.floor(Math.random() * inAllowedUnused.length)];
   }
 
-  const anyCategoryUnused = forLetter.filter((q) => !usedIds.has(q.id));
-  if (anyCategoryUnused.length > 0) {
-    return anyCategoryUnused[Math.floor(Math.random() * anyCategoryUnused.length)];
+  // If all questions in the selected categories for this letter were seen, recycle within selected categories first!
+  if (inAllowed.length > 0) {
+    return inAllowed[Math.floor(Math.random() * inAllowed.length)];
   }
 
-  // If all bank questions for this letter were used, recycle from the same category or all
-  const pool =
-    category === 'all'
-      ? forLetter
-      : forLetter.filter((q) => q.category === category);
-  const finalPool = pool.length > 0 ? pool : forLetter;
-  return finalPool[Math.floor(Math.random() * finalPool.length)];
+  // Ultimate fallback only if a single category had zero questions for that letter
+  const anyUnused = forLetter.filter((q) => !usedIds.has(q.id));
+  const pool = anyUnused.length > 0 ? anyUnused : forLetter;
+  return pool[Math.floor(Math.random() * pool.length)];
 }

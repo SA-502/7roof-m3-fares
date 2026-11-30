@@ -2,10 +2,11 @@
  * Online rooms: players, seats, owner permissions and settings. Game rules live in game.ts.
  */
 import { randomBytes, randomInt } from 'node:crypto';
-import type { BoardSize, QuestionCategory, Team } from '../../src/types/game';
-import { CATEGORIES } from '../../src/data/questionsBank';
+import type { BoardSize, RealCategory, Team } from '../../src/types/game';
+import { ALL_REAL_CATEGORIES, DEFAULT_CATEGORIES } from '../../src/types/game';
 import {
   ANSWER_SECONDS,
+  DEFAULT_TEAM_NAMES,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   type AnswerSeconds,
@@ -19,6 +20,7 @@ import * as G from './game';
 const ROOM_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_PLAYERS = 30;
 const MAX_ROOMS = 2000;
+const MAX_SEEDED_SEEN = 600;
 
 export interface Player extends G.Contestant {
   token: string;
@@ -32,6 +34,7 @@ export interface Room {
   ownerToken: string | null;
   settings: RoomSettings;
   game: G.Game | null;
+  seenIds: Set<string>;
   lastActive: number;
   timer: ReturnType<typeof setTimeout> | null;
 }
@@ -44,7 +47,10 @@ export const rooms = new Map<string, Room>();
 function makeCode(): string {
   let code: string;
   do {
-    code = Array.from({ length: ROOM_CODE_LENGTH }, () => ROOM_CODE_ALPHABET[randomInt(ROOM_CODE_ALPHABET.length)]).join('');
+    code = Array.from(
+      { length: ROOM_CODE_LENGTH },
+      () => ROOM_CODE_ALPHABET[randomInt(ROOM_CODE_ALPHABET.length)]
+    ).join('');
   } while (rooms.has(code));
   return code;
 }
@@ -55,8 +61,16 @@ export function createRoom(): Room | null {
     code: makeCode(),
     players: new Map(),
     ownerToken: null,
-    settings: { judging: 'auto', boardSize: 5, answerSeconds: 15, category: 'all' },
+    settings: {
+      judging: 'auto',
+      boardSize: 5,
+      answerSeconds: 15,
+      categories: [...DEFAULT_CATEGORIES],
+      greenName: DEFAULT_TEAM_NAMES.green,
+      orangeName: DEFAULT_TEAM_NAMES.orange,
+    },
     game: null,
+    seenIds: new Set(),
     lastActive: Date.now(),
     timer: null,
   };
@@ -64,22 +78,26 @@ export function createRoom(): Room | null {
   return room;
 }
 
-export const getRoom = (code: unknown): Room | undefined => rooms.get(String(code ?? '').toUpperCase());
+export const getRoom = (code: unknown): Room | undefined =>
+  rooms.get(String(code ?? '').toUpperCase());
 
-export function cleanName(name: unknown): string {
+export function cleanName(name: unknown, maxLen = 20): string {
   return String(name ?? '')
     .replace(/[<>]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 20);
+    .slice(0, maxLen);
 }
 
 export const isOwner = (room: Room, p: Player) => room.ownerToken === p.token;
-export const isPresenter = (room: Room, p: Player) => room.settings.judging === 'host' && isOwner(room, p);
+export const isPresenter = (room: Room, p: Player) =>
+  room.settings.judging === 'host' && isOwner(room, p);
 
 function teamCount(room: Room, team: Team) {
   let n = 0;
-  for (const p of room.players.values()) if (p.seat === team && !isPresenter(room, p)) n++;
+  for (const p of room.players.values()) {
+    if (p.seat === team && !isPresenter(room, p)) n++;
+  }
   return n;
 }
 
@@ -87,15 +105,30 @@ function smallerTeam(room: Room): Team {
   return teamCount(room, 'green') <= teamCount(room, 'orange') ? 'green' : 'orange';
 }
 
-/** The presenter never sits on a team; everyone else is placed on the smaller team. */
+/** The presenter never sits on a team. */
 function fixSeats(room: Room) {
   for (const p of room.players.values()) {
     if (isPresenter(room, p)) p.seat = 'spectator';
   }
 }
 
-export function joinRoom(room: Room, token: unknown, name: unknown): { player: Player } | { error: string } {
-  const clean = cleanName(name);
+export function seedSeenQuestions(room: Room, ids: unknown): void {
+  if (!Array.isArray(ids)) return;
+  for (const raw of ids.slice(-450)) {
+    if (typeof raw !== 'string' || raw.length > 48) continue;
+    if (room.seenIds.size >= MAX_SEEDED_SEEN) break;
+    room.seenIds.add(raw);
+    if (room.game) room.game.usedIds.add(raw);
+  }
+}
+
+export function joinRoom(
+  room: Room,
+  token: unknown,
+  name: unknown,
+  seenQuestionIds?: unknown
+): { player: Player } | { error: string } {
+  const clean = cleanName(name, 20);
   if (!clean) return { error: 'اكتب اسمك' };
   let p = typeof token === 'string' ? room.players.get(token) : undefined;
   const nameTaken = [...room.players.values()].some((q) => q !== p && q.name === clean);
@@ -115,34 +148,76 @@ export function joinRoom(room: Room, token: unknown, name: unknown): { player: P
     room.players.set(p.token, p);
   }
   if (!room.ownerToken || !room.players.has(room.ownerToken)) room.ownerToken = p.token;
+  if (seenQuestionIds) seedSeenQuestions(room, seenQuestionIds);
   fixSeats(room);
   room.lastActive = Date.now();
   return { player: p };
 }
 
 export function setSeat(room: Room, player: Player, seat: unknown): Result {
-  if (seat !== 'green' && seat !== 'orange' && seat !== 'spectator') return { error: 'فريق غير صالح' };
+  if (seat !== 'green' && seat !== 'orange' && seat !== 'spectator') {
+    return { error: 'فريق غير صالح' };
+  }
   if (isPresenter(room, player)) return { error: 'أنت المقدم، ما تنضم لفريق' };
-  const q = room.game?.q;
-  if (q && q.stage !== 'resolved' && q.answeringPlayerId === player.id) return { error: 'جاوب أول' };
+  // Prevent mid-round team-hopping exploits once a round is underway
+  if (room.game && room.game.phase !== 'over') {
+    if (player.seat !== 'spectator') {
+      return { error: 'تغيير الفريق متاح بين الجولات فقط' };
+    }
+    // A spectator joining mid-round may only join the smaller team
+    if (seat !== smallerTeam(room)) {
+      return { error: 'انضم للفريق الأقل عدداً لموازنة الجولة' };
+    }
+  }
   player.seat = seat as Seat;
   return ok;
 }
 
 const BOARD_SIZES: BoardSize[] = [4, 5, 6];
+const VALID_REAL_CATEGORIES = new Set<string>(ALL_REAL_CATEGORIES);
 
-export function updateSettings(room: Room, s: Partial<Record<keyof RoomSettings, unknown>>): Result {
-  if (room.game && room.game.phase !== 'over') return { error: 'غيّر الإعدادات بين الجولات' };
-  const next = { ...room.settings };
+function sanitizeCategories(input: unknown): RealCategory[] | null {
+  if (!Array.isArray(input)) return null;
+  const unique = Array.from(
+    new Set(
+      input.filter(
+        (item): item is RealCategory =>
+          typeof item === 'string' && VALID_REAL_CATEGORIES.has(item)
+      )
+    )
+  );
+  return unique.length > 0 ? unique : null;
+}
+
+export function updateSettings(
+  room: Room,
+  s: Partial<Record<keyof RoomSettings, unknown>>
+): Result {
+  if (room.game && room.game.phase !== 'over') {
+    return { error: 'غيّر الإعدادات بين الجولات' };
+  }
+  const next = { ...room.settings, categories: [...room.settings.categories] };
   if (s.judging === 'host' || s.judging === 'auto') next.judging = s.judging as Judging;
-  if (BOARD_SIZES.includes(Number(s.boardSize) as BoardSize)) next.boardSize = Number(s.boardSize) as BoardSize;
-  if ((ANSWER_SECONDS as readonly number[]).includes(Number(s.answerSeconds))) next.answerSeconds = Number(s.answerSeconds) as AnswerSeconds;
-  if (typeof s.category === 'string' && CATEGORIES.some((c) => c.id === s.category)) next.category = s.category as QuestionCategory;
+  if (BOARD_SIZES.includes(Number(s.boardSize) as BoardSize)) {
+    next.boardSize = Number(s.boardSize) as BoardSize;
+  }
+  if ((ANSWER_SECONDS as readonly number[]).includes(Number(s.answerSeconds))) {
+    next.answerSeconds = Number(s.answerSeconds) as AnswerSeconds;
+  }
+  if (s.categories !== undefined) {
+    const parsed = sanitizeCategories(s.categories);
+    if (parsed) next.categories = parsed;
+  }
+  if (typeof s.greenName === 'string') {
+    next.greenName = cleanName(s.greenName, 18) || DEFAULT_TEAM_NAMES.green;
+  }
+  if (typeof s.orangeName === 'string') {
+    next.orangeName = cleanName(s.orangeName, 18) || DEFAULT_TEAM_NAMES.orange;
+  }
 
   const wasHost = room.settings.judging === 'host';
   room.settings = next;
   if (wasHost && next.judging === 'auto') {
-    // The former presenter joins a team as a normal player.
     const owner = room.ownerToken ? room.players.get(room.ownerToken) : undefined;
     if (owner && owner.seat === 'spectator') owner.seat = smallerTeam(room);
   }
@@ -151,8 +226,12 @@ export function updateSettings(room: Room, s: Partial<Record<keyof RoomSettings,
 }
 
 export function shuffleTeams(room: Room): Result {
-  if (room.game && room.game.phase !== 'over') return { error: 'ما تقدر تخلط الفرق أثناء الجولة' };
-  const ps = [...room.players.values()].filter((p) => p.seat !== 'spectator' && !isPresenter(room, p));
+  if (room.game && room.game.phase !== 'over') {
+    return { error: 'ما تقدر تخلط الفرق أثناء الجولة' };
+  }
+  const ps = [...room.players.values()].filter(
+    (p) => p.seat !== 'spectator' && !isPresenter(room, p)
+  );
   for (let i = ps.length - 1; i > 0; i--) {
     const j = randomInt(i + 1);
     [ps[i], ps[j]] = [ps[j], ps[i]];
@@ -167,8 +246,9 @@ function gameOptions(room: Room): G.GameOptions {
   return {
     judging: room.settings.judging,
     answerSeconds: room.settings.answerSeconds,
-    category: room.settings.category,
+    categories: room.settings.categories,
     size: room.settings.boardSize,
+    seedUsedIds: room.seenIds,
   };
 }
 
@@ -177,11 +257,17 @@ export function startGame(room: Room): Result {
   if (teamCount(room, 'green') === 0 || teamCount(room, 'orange') === 0) {
     return { error: 'لازم يكون في كل فريق لاعب واحد على الأقل' };
   }
+  for (const p of room.players.values()) p.correct = 0;
   room.game = G.newGame(gameOptions(room), room.game);
   return ok;
 }
 
 export function backToLobby(room: Room): Result {
+  if (room.game) {
+    for (const id of room.game.usedIds) {
+      if (room.seenIds.size < MAX_SEEDED_SEEN) room.seenIds.add(id);
+    }
+  }
   room.game = null;
   for (const p of room.players.values()) p.correct = 0;
   return ok;
@@ -200,7 +286,9 @@ export function transferOwner(room: Room, id: unknown): Result {
   if (room.game && room.game.phase === 'question') return { error: 'انتظر نهاية السؤال' };
   const old = room.ownerToken ? room.players.get(room.ownerToken) : undefined;
   room.ownerToken = target.token;
-  if (old && old.seat === 'spectator' && room.settings.judging === 'host') old.seat = smallerTeam(room);
+  if (old && old.seat === 'spectator' && room.settings.judging === 'host') {
+    old.seat = smallerTeam(room);
+  }
   fixSeats(room);
   return ok;
 }
@@ -214,6 +302,23 @@ export function ensureOnlineOwner(room: Room) {
   if (next && next !== owner) transferOwner(room, next.id);
 }
 
+/** A team's active players in join order (online ones, or everyone if all are offline), presenter excluded. */
+function rotationPool(room: Room, team: Team): Player[] {
+  const members = [...room.players.values()].filter(
+    (p) => p.seat === team && !isPresenter(room, p)
+  );
+  const online = members.filter((p) => p.connected > 0);
+  return online.length > 0 ? online : members;
+}
+
+/** Live rosters passed to game engine for 1-question cooldown & single-player steal auto-claim. */
+export function onlineRosters(room: Room): G.OnlineRosters {
+  return {
+    green: rotationPool(room, 'green'),
+    orange: rotationPool(room, 'orange'),
+  };
+}
+
 /**
  * Whose turn it is to pick a letter: players of the team take turns in join order, skipping
  * anyone offline, so the same person never picks twice in a row.
@@ -223,25 +328,6 @@ export function currentPicker(room: Room): Player | null {
   if (!g || g.phase !== 'pick') return null;
   const pool = rotationPool(room, g.turn);
   return pool.length > 0 ? pool[g.pickCounts[g.turn] % pool.length] : null;
-}
-
-/** A team's players in join order (online ones, or everyone if all are offline), presenter excluded. */
-function rotationPool(room: Room, team: Team): Player[] {
-  const members = [...room.players.values()].filter((p) => p.seat === team && !isPresenter(room, p));
-  const online = members.filter((p) => p.connected > 0);
-  return online.length > 0 ? online : members;
-}
-
-/** Who faces off for each team on the next question: rotates every question so everyone gets a turn. */
-export function nextFaceoff(room: Room): G.Faceoff {
-  const g = room.game;
-  const pick = (team: Team): G.FaceoffSeat | null => {
-    const pool = rotationPool(room, team);
-    if (!g || pool.length === 0) return null;
-    const p = pool[g.faceoffCounts[team] % pool.length];
-    return { id: p.id, name: p.name };
-  };
-  return { green: pick('green'), orange: pick('orange') };
 }
 
 /** The picker; the presenter (picking what the team calls out); the owner only if that team is empty. */
@@ -258,7 +344,13 @@ export function viewFor(room: Room, viewer: Player | null): RoomView {
   return {
     code: room.code,
     me: viewer
-      ? { id: viewer.id, name: viewer.name, seat: viewer.seat, isOwner: isOwner(room, viewer), isPresenter: presenter }
+      ? {
+          id: viewer.id,
+          name: viewer.name,
+          seat: viewer.seat,
+          isOwner: isOwner(room, viewer),
+          isPresenter: presenter,
+        }
       : null,
     players: [...room.players.values()].map((p) => ({
       id: p.id,

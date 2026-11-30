@@ -1,10 +1,10 @@
 /**
  * Shared types for online rooms: what the server sends to each device.
- * The server is the single source of truth; every client just renders a RoomView.
+ * The server is the single source of truth; every client renders a RoomView.
  */
-import type { BoardSize, HexCell, QuestionCategory, Team } from '../types/game';
+import type { BoardSize, HexCell, RealCategory, Team } from '../types/game';
 
-/** host: the room owner is the presenter and judges answers. auto: the buzzing player types the answer and the server checks it. */
+/** host: the room owner is the presenter and judges answers. auto: buzzing player types the answer and the server checks it. */
 export type Judging = 'host' | 'auto';
 export type Seat = Team | 'spectator';
 
@@ -15,7 +15,9 @@ export interface RoomSettings {
   judging: Judging;
   boardSize: BoardSize;
   answerSeconds: AnswerSeconds;
-  category: QuestionCategory;
+  categories: RealCategory[];
+  greenName: string;
+  orangeName: string;
 }
 
 export interface PlayerView {
@@ -28,10 +30,10 @@ export interface PlayerView {
 }
 
 /**
- * buzz: question is up, first player to press the buzzer gets it.
- * answer: the buzzing player answers (auto: picks a choice; host: says it, presenter judges).
- * steal: the other team gets one chance.
- * resolved: result is shown for a moment, then the round continues.
+ * buzz: question is up; after reading time, any active player not on 1-question cooldown may buzz.
+ * answer: the buzzing player answers (auto: types answer; host: says it out loud, presenter judges).
+ * steal: the other team gets one shorter chance to steal the cell.
+ * resolved: result & wrong guesses are revealed briefly, then the round continues.
  */
 export type QuestionStage = 'buzz' | 'answer' | 'steal' | 'resolved';
 
@@ -48,44 +50,54 @@ export interface WrongGuess {
 }
 
 export interface QuestionView {
+  id: string;
   cellId: string;
   letter: string;
   text: string;
   categoryLabel: string;
   stage: QuestionStage;
-  /** Auto mode: answers typed so far that were wrong, shown to everyone. */
+  /** Shown only to presenter while live, and to everyone once resolved (never leaks to stealing team!). */
   wrongGuesses: WrongGuess[];
   answeringTeam: Team | null;
-  /** Set in the answer stage; null in steal (any player of the stealing team may answer). */
+  /** Set in `answer` stage, and in `steal` once a teammate claims the steal (or auto-set if 1 player). */
   answeringPlayerId: string | null;
   answeringName: string | null;
   /** Server clock (ms). */
   deadline: number | null;
-  /** Server clock (ms) when the buzzer unlocks (reading time before it). */
+  /** Server clock (ms) when the buzzer unlocks after reading time. */
   buzzOpensAt: number;
   /** Visible to the presenter at all times, to everyone once resolved. */
   answer: string | null;
   hint: string | null;
   result: QuestionResult | null;
-  /** The one player per team who may buzz on this question (rotates every question). */
-  faceoff: { green: { id: string; name: string } | null; orange: { id: string; name: string } | null };
+  /** Players resting on initial buzz for this question because they buzzed last question (when team has 2+ online). */
+  cooldownPlayerIds: string[];
+  /** Two-team consent votes to swap the current question in auto mode. */
+  swapVotes: { green: boolean; orange: boolean };
+  canSwap: boolean;
 }
 
-export type GamePhase = 'pick' | 'question' | 'over';
+export type OnlinePhase = 'pick' | 'question' | 'over';
+
+export interface OnlineTeamStats {
+  correct: number;
+  wrong: number;
+}
 
 export interface GameView {
   size: BoardSize;
   cells: HexCell[];
-  phase: GamePhase;
+  phase: OnlinePhase;
   /** Team that picks the next letter. */
   turn: Team;
-  /** The player of that team whose turn it is to pick (rotates so nobody picks twice in a row). */
+  /** The player of that team whose turn it is to pick (rotates fairly). */
   picker: { id: string; name: string } | null;
   question: QuestionView | null;
   round: number;
   scores: { green: number; orange: number };
   winner: Team | null;
   winningPath: string[] | null;
+  roundStats: { green: OnlineTeamStats; orange: OnlineTeamStats };
 }
 
 export interface MeView {
@@ -107,7 +119,7 @@ export interface RoomView {
   serverNow: number;
 }
 
-export const TEAM_LABEL: Record<Team, string> = {
+export const DEFAULT_TEAM_NAMES: Record<Team, string> = {
   green: 'الفريق الأخضر',
   orange: 'الفريق البرتقالي',
 };

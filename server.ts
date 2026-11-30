@@ -6,6 +6,7 @@ import QRCode from 'qrcode';
 import { Server as SocketServer } from 'socket.io';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { ALL_REAL_CATEGORIES, type RealCategory } from './src/types/game';
 import { normalizeRoomCode, ROOM_CODE_PATTERN } from './src/online/protocol';
 import * as Rooms from './server/online/rooms';
 import { attachOnlineRooms } from './server/online/sockets';
@@ -18,24 +19,39 @@ const VALID_ARABIC_LETTERS = new Set([
   'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'هـ', 'و', 'ي',
 ]);
 
-const CATEGORY_LABELS: Record<string, string> = {
-  all: 'متنوع (ثقافة عامة، السعودية والخليج، تاريخ وجغرافيا، علوم، رياضة، دين)',
-  saudi: 'السعودية والخليج العربي (مدن، تراث، معالم، ثقافة محلية، تاريخ)',
+const CATEGORY_LABELS: Record<RealCategory, string> = {
   general: 'ثقافة عامة ومعلومات شيقة',
+  world: 'ثقافة عالمية، اختراعات، فنون، أدب ومعالم عالمية',
   geography: 'تاريخ وجغرافيا وعواصم ومعالم عالمية وعربية',
-  religion: 'الدين الإسلامي والسيرة النبوية والقرآن الكريم',
-  sports: 'الرياضة وكرة القدم العالمية والعربية والسعودية',
-  science: 'العلوم والطبيعة والفضاء والاختراعات',
+  science: 'العلوم والطبيعة والفضاء والتقنية',
+  sports: 'الرياضة وكرة القدم العالمية والعربية والأولمبية',
   riddles: 'ألغاز ذكية وفوازير عربية واضحة',
+  religion: 'الدين الإسلامي والسيرة النبوية والتاريخ الإسلامي',
+  saudi: 'السعودية والخليج العربي (مدن، تراث، معالم، ثقافة محلية)',
 };
+
+function normalizeForLetterCheck(text: string): string {
+  return text
+    .trim()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ');
+}
+
+function startsWithArabicLetter(word: string, letter: string): boolean {
+  const target = letter === 'هـ' ? 'ه' : normalizeForLetterCheck(letter);
+  const bare = word.trim().replace(/[\u064B-\u065F\u0670\u0640]/g, '');
+  const withoutAl = bare.startsWith('ال') && bare.length > 3 ? bare.slice(2) : bare;
+  return normalizeForLetterCheck(withoutAl).startsWith(target);
+}
 
 // Lightweight in-memory rate limiter for AI question generation (25 requests / minute per IP)
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQUESTS = 25;
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
-// Site-wide daily cap so a viral spike can't drain the Gemini budget.
-// Override with AI_DAILY_LIMIT in the server environment (0 disables AI generation).
 const AI_DAILY_LIMIT = Math.max(0, Number(process.env.AI_DAILY_LIMIT ?? 300) || 0);
 let dailyCount = 0;
 let dailyResetAt = Date.now() + 24 * 60 * 60 * 1000;
@@ -56,7 +72,6 @@ function isRateLimited(ip: string): boolean {
   const bucket = rateBuckets.get(ip);
   if (!bucket || now > bucket.resetAt) {
     rateBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    // Prune stale entries periodically to prevent unbounded growth
     if (rateBuckets.size > 500) {
       for (const [k, v] of rateBuckets.entries()) {
         if (now > v.resetAt) rateBuckets.delete(k);
@@ -83,21 +98,12 @@ function getGeminiClient(): GoogleGenAI | null {
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return null;
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+  return new GoogleGenAI({ apiKey });
 }
 
 async function createServer() {
   const app = express();
   app.disable('x-powered-by');
-  // Hostinger (and most hosts) put the app behind a reverse proxy; trust the first hop
-  // so req.ip is the visitor's address and the per-IP limit isn't shared by everyone.
   app.set('trust proxy', 1);
 
   app.use((_req, res, next) => {
@@ -118,40 +124,47 @@ async function createServer() {
         return;
       }
 
-      const { letter, category = 'all', excludeQuestions = [] } = req.body ?? {};
+      const { letter, categories, category, excludeQuestions = [] } = req.body ?? {};
 
       if (typeof letter !== 'string' || !VALID_ARABIC_LETTERS.has(letter)) {
         res.status(400).json({ error: 'حرف غير صالح. يرجى اختيار حرف عربي صحيح.' });
         return;
       }
 
-      const safeCategory =
-        typeof category === 'string' && Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, category)
-          ? category
-          : 'all';
+      const validCats = Array.isArray(categories)
+        ? categories.filter(
+            (c): c is RealCategory =>
+              typeof c === 'string' && Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, c)
+          )
+        : typeof category === 'string' && Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, category)
+          ? [category as RealCategory]
+          : [];
+
+      const chosenPool = validCats.length > 0 ? validCats : [...ALL_REAL_CATEGORIES];
+      const pickedCategory = chosenPool[Math.floor(Math.random() * chosenPool.length)];
 
       const ai = getGeminiClient();
       if (!ai) {
         res.status(503).json({
           error:
-            'مفتاح Gemini API غير مُعدّ حالياً. يمكنك استخدام بنك الأسئلة المدمج أو إعداد المفتاح في الإعدادات.',
+            'مفتاح Gemini API غير مُعدّ حالياً. يمكنك استخدام بنك الأسئلة المدمج الغني مباشرة.',
         });
         return;
       }
 
       if (!takeDailySlot()) {
         res.status(429).json({
-          error: 'انتهى رصيد الأسئلة الذكية لهذا اليوم. استخدم بنك الأسئلة المدمج وجرّب بكرة.',
+          error: 'انتهى رصيد الأسئلة الذكية لهذا اليوم. استخدم بنك الأسئلة المدمج وجرّب لاحقاً.',
         });
         return;
       }
 
       const targetLetterDisplay = letter === 'هـ' ? 'الهاء (هـ)' : letter;
-      const categoryLabel = CATEGORY_LABELS[safeCategory];
+      const categoryLabel = CATEGORY_LABELS[pickedCategory];
 
       const excludedList = Array.isArray(excludeQuestions)
         ? excludeQuestions
-            .slice(-10)
+            .slice(-12)
             .map(sanitizeExclusionText)
             .filter((q): q is string => q !== null)
         : [];
@@ -161,19 +174,19 @@ async function createServer() {
           ? `\nتجنب تكرار أي من هذه الأسئلة السابقة أو نفس إجاباتها:\n- ${excludedList.join('\n- ')}`
           : '';
 
-      const prompt = `أنشئ سؤال مسابقة عربي واحد جديد وممتع على طريقة برنامج «حروف» و«حروف مع فارس».
+      const prompt = `أنشئ سؤال مسابقة عربي واحد جديد وممتع بمستوى متوسط إلى تنافسي ذكي على طريقة برنامج «حروف».
 الحرف المطلوب: «${targetLetterDisplay}»
 التصنيف المطلوب: ${categoryLabel}
 
 الشروط الصارمة:
 1. يجب أن تبدأ الإجابة الصحيحة (بعد تجاهل «ال» التعريف إن وُجدت، أو مباشرة) بحرف «${targetLetterDisplay}» بدقة تامة.
-2. الإجابة الصحيحة تكون كلمة واحدة أو كلمتين واضحتين ومشهورتين بدون غموض.
-3. قدّم 3 خيارات خاطئة مقنعة ومتقاربة في المعنى تبدأ أيضاً بنفس الحرف «${targetLetterDisplay}» حتى تكون المنافسة عادلة في وضع الخيارات.
-4. صِغ السؤال بأسلوب عربي فصيح سلس وجذاب يصلح للمسابقات العائلية والجلسات.
-5. أضف تلميحاً قصيراً ومفيداً لا يكشف الإجابة مباشرة.${excludeClause}`;
+2. الإجابة الصحيحة تكون كلمة واحدة أو كلمتين مشهورتين بدون غموض ولا بديهية طفولية.
+3. قدّم 3 خيارات خاطئة مقنعة تبدأ أيضاً بنفس الحرف «${targetLetterDisplay}».
+4. صِغ السؤال بأسلوب عربي سلس ومشوق يصلح للجمعات التنافسية.
+5. أضف تلميحاً ذكياً ومفيداً لا يكشف الإجابة مباشرة.${excludeClause}`;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-2.5-flash',
         contents: prompt,
         config: {
           systemInstruction:
@@ -183,28 +196,11 @@ async function createServer() {
           responseSchema: {
             type: Type.OBJECT,
             properties: {
-              question: {
-                type: Type.STRING,
-                description: 'نص السؤال باللغة العربية الواضحة والمشوقة.',
-              },
-              answer: {
-                type: Type.STRING,
-                description: 'الإجابة الصحيحة التي تبدأ بالحرف المطلوب.',
-              },
-              wrongChoices: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: 'ثلاثة خيارات خاطئة معقولة تبدأ بنفس الحرف المطلوب.',
-              },
-              hint: {
-                type: Type.STRING,
-                description: 'تلميح مختصر يساعد المتسابق دون كشف الإجابة.',
-              },
-              categoryLabel: {
-                type: Type.STRING,
-                description:
-                  'اسم التصنيف بالعربية مثل: السعودية والخليج، ثقافة عامة، علوم، تاريخ وجغرافيا، رياضة، دين وسيرة.',
-              },
+              question: { type: Type.STRING },
+              answer: { type: Type.STRING },
+              wrongChoices: { type: Type.ARRAY, items: { type: Type.STRING } },
+              hint: { type: Type.STRING },
+              categoryLabel: { type: Type.STRING },
             },
             required: ['question', 'answer', 'wrongChoices', 'hint', 'categoryLabel'],
           },
@@ -225,8 +221,10 @@ async function createServer() {
         categoryLabel?: unknown;
       };
 
-      const cleanQuestion = typeof parsed.question === 'string' ? parsed.question.trim().slice(0, 260) : '';
-      const cleanAnswer = typeof parsed.answer === 'string' ? parsed.answer.trim().slice(0, 80) : '';
+      const cleanQuestion =
+        typeof parsed.question === 'string' ? parsed.question.trim().slice(0, 260) : '';
+      const cleanAnswer =
+        typeof parsed.answer === 'string' ? parsed.answer.trim().slice(0, 80) : '';
       const cleanWrong = Array.isArray(parsed.wrongChoices)
         ? parsed.wrongChoices
             .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
@@ -235,8 +233,15 @@ async function createServer() {
             .slice(0, 3)
         : [];
 
-      if (!cleanQuestion || !cleanAnswer || cleanWrong.length < 3) {
-        res.status(502).json({ error: 'تعذر قراءة صيغة السؤال المولّد. حاول مرة أخرى.' });
+      if (
+        !cleanQuestion ||
+        !cleanAnswer ||
+        cleanWrong.length < 3 ||
+        !startsWithArabicLetter(cleanAnswer, letter)
+      ) {
+        res.status(502).json({
+          error: 'السؤال المولّد لم يطابق الحرف المطلوب بدقة. اضغط مرة أخرى أو استخدم البنك المدمج.',
+        });
         return;
       }
 
@@ -249,8 +254,8 @@ async function createServer() {
         hint:
           typeof parsed.hint === 'string' && parsed.hint.trim()
             ? parsed.hint.trim().slice(0, 160)
-            : 'ركز على الحرف الأول من الإجابة.',
-        category: safeCategory,
+            : 'ركّز على الحرف الأول من الإجابة.',
+        category: pickedCategory,
         categoryLabel:
           typeof parsed.categoryLabel === 'string' && parsed.categoryLabel.trim()
             ? parsed.categoryLabel.trim().slice(0, 40)
@@ -263,7 +268,7 @@ async function createServer() {
 
       if (errObj?.status === 403 || errObj?.status === 400) {
         res.status(errObj.status).json({
-          error: 'تعذر الاتصال بخدمة الذكاء الاصطناعي. يرجى التحقق من صلاحية مفتاح API في الإعدادات.',
+          error: 'تعذر الاتصال بخدمة الذكاء الاصطناعي. يرجى التحقق من صلاحية مفتاح API.',
         });
         return;
       }
@@ -280,7 +285,6 @@ async function createServer() {
     }
   });
 
-  // Handle malformed JSON request bodies gracefully
   app.use(
     (
       err: { type?: string },
@@ -351,8 +355,10 @@ async function createServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    // Hashed bundles can be cached forever; index.html must always be fresh so updates show up.
-    app.use('/assets', express.static(path.join(distPath, 'assets'), { immutable: true, maxAge: '1y' }));
+    app.use(
+      '/assets',
+      express.static(path.join(distPath, 'assets'), { immutable: true, maxAge: '1y' })
+    );
     app.use(express.static(distPath, { index: false, maxAge: '1h' }));
     app.get('*', (_req, res) => {
       res.set('Cache-Control', 'no-cache');
@@ -361,7 +367,11 @@ async function createServer() {
   }
 
   const httpServer = createHttpServer(app);
-  const io = new SocketServer(httpServer, { pingInterval: 20_000, pingTimeout: 25_000, maxHttpBufferSize: 16_000 });
+  const io = new SocketServer(httpServer, {
+    pingInterval: 20_000,
+    pingTimeout: 25_000,
+    maxHttpBufferSize: 16_000,
+  });
   attachOnlineRooms(io);
 
   const port = Number(process.env.PORT) || 3000;
