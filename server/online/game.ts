@@ -7,6 +7,7 @@ import { DEFAULT_CATEGORIES } from '../../src/types/game';
 import { createBoard, findWinningPath, replaceCellLetter } from '../../src/utils/hexLogic';
 import { isArabicAnswerMatch, pickBankQuestion } from '../../src/data/questionsBank';
 import type {
+  BuzzOpen,
   GameView,
   Judging,
   OnlinePhase,
@@ -17,6 +18,10 @@ import type {
 } from '../../src/online/protocol';
 
 export const BUZZ_WINDOW_MS = 25_000;
+/** When the presenter reads aloud and the buzzer is open meanwhile, allow extra time for the reading itself. */
+export const SPOKEN_BUZZ_WINDOW_MS = 35_000;
+/** Instant buzzer: a tiny "get ready" beat so the question appears on the presenter's screen first. */
+export const INSTANT_OPEN_MS = 1_000;
 export const RESULT_PAUSE_MS = 3_200;
 export const MAX_ANSWER_LENGTH = 60;
 /**
@@ -51,8 +56,10 @@ interface ActiveQuestion {
   answeringPlayerId: string | null;
   answeringName: string | null;
   deadline: number | null;
-  /** Server time when the buzzer unlocks. */
-  buzzOpensAt: number;
+  /** Server time when the buzzer unlocks; null until the presenter opens it. */
+  buzzOpensAt: number | null;
+  /** Presenter chose to show a spoken question on every screen. */
+  revealed: boolean;
   wrongGuesses: WrongGuess[];
   result: QuestionResult | null;
   cooldownPlayerIds: string[];
@@ -64,7 +71,10 @@ interface ActiveQuestion {
 
 export interface Game {
   judging: Judging;
+  /** 0 = no timers (presenter mode only). */
   answerSeconds: number;
+  spoken: boolean;
+  buzzOpen: BuzzOpen;
   categories: RealCategory[];
   size: BoardSize;
   cells: HexCell[];
@@ -91,6 +101,9 @@ const other = (t: Team): Team => (t === 'green' ? 'orange' : 'green');
 export interface GameOptions {
   judging: Judging;
   answerSeconds: number;
+  /** Presenter mode only: question read aloud, hidden from players. */
+  spoken?: boolean;
+  buzzOpen?: BuzzOpen;
   categories: RealCategory[];
   size: BoardSize;
   seedUsedIds?: Iterable<string>;
@@ -102,9 +115,13 @@ export function newGame(opts: GameOptions, previous?: Game | null): Game {
     for (const id of opts.seedUsedIds) usedIds.add(id);
   }
   const categories = opts.categories.length > 0 ? [...opts.categories] : [...DEFAULT_CATEGORIES];
+  const host = opts.judging === 'host';
   return {
     judging: opts.judging,
-    answerSeconds: opts.answerSeconds,
+    // Typed answers always need a clock; only a presenter can run without one.
+    answerSeconds: host ? Math.max(0, opts.answerSeconds) : opts.answerSeconds || 15,
+    spoken: host && !!opts.spoken,
+    buzzOpen: host ? (opts.buzzOpen ?? 'reading') : 'reading',
     categories,
     size: opts.size,
     cells: createBoard(opts.size),
@@ -152,7 +169,12 @@ function setQuestion(
   rosters: OnlineRosters,
   swapped = false
 ) {
-  const buzzOpensAt = now + readingTimeMs(question.question);
+  const buzzOpensAt =
+    g.buzzOpen === 'presenter'
+      ? null
+      : g.buzzOpen === 'instant'
+        ? now + INSTANT_OPEN_MS
+        : now + readingTimeMs(question.question);
   g.q = {
     cellId,
     question,
@@ -160,8 +182,9 @@ function setQuestion(
     answeringTeam: null,
     answeringPlayerId: null,
     answeringName: null,
-    deadline: buzzOpensAt + BUZZ_WINDOW_MS,
+    deadline: buzzOpensAt === null ? null : buzzDeadline(g, buzzOpensAt),
     buzzOpensAt,
+    revealed: false,
     wrongGuesses: [],
     result: null,
     cooldownPlayerIds,
@@ -171,6 +194,12 @@ function setQuestion(
     rosters,
   };
   g.phase = 'question';
+}
+
+function buzzDeadline(g: Game, opensAt: number): number | null {
+  if (!g.answerSeconds) return null;
+  const spokenWhileOpen = g.spoken && g.buzzOpen === 'instant';
+  return opensAt + (spokenWhileOpen ? SPOKEN_BUZZ_WINDOW_MS : BUZZ_WINDOW_MS);
 }
 
 /**
@@ -235,13 +264,14 @@ export function buzz(g: Game, player: Contestant, now: number, rosters?: OnlineR
   if (g.q.cooldownPlayerIds.includes(player.id) && liveTeamCount >= 2) {
     return { error: 'أنت في استراحة هذا السؤال لإعطاء فرصة لزملائك!' };
   }
+  if (g.q.buzzOpensAt === null) return { error: 'انتظر المقدّم يفتح الجرس' };
   if (now < g.q.buzzOpensAt - BUZZ_OPEN_GRACE_MS) return { error: 'انتظر يفتح الجرس' };
 
   g.q.stage = 'answer';
   g.q.answeringTeam = player.seat;
   g.q.answeringPlayerId = player.id;
   g.q.answeringName = player.name;
-  g.q.deadline = now + g.answerSeconds * 1000;
+  g.q.deadline = g.answerSeconds ? now + g.answerSeconds * 1000 : null;
   g.lastBuzzerByTeam[player.seat] = player.id;
   return ok;
 }
@@ -294,7 +324,7 @@ function miss(g: Game, reason: 'wrong' | 'timeout', now: number, rosters?: Onlin
       q.answeringPlayerId = null;
       q.answeringName = null;
     }
-    q.deadline = now + stealSeconds(g.answerSeconds) * 1000;
+    q.deadline = g.answerSeconds ? now + stealSeconds(g.answerSeconds) * 1000 : null;
     return;
   }
   resolve(g, null, null, reason, now);
@@ -387,6 +417,48 @@ export function skip(g: Game, now: number): Result {
   return ok;
 }
 
+/** Presenter opens the buzzer by hand (buzzOpen = 'presenter') once they finish reading. */
+export function openBuzzer(g: Game, now: number): Result {
+  const q = g.q;
+  if (!q || q.stage !== 'buzz') return { error: 'ما فيه سؤال ينتظر الجرس' };
+  if (q.buzzOpensAt !== null && q.buzzOpensAt <= now) return { error: 'الجرس مفتوح أصلاً' };
+  q.buzzOpensAt = now;
+  q.deadline = buzzDeadline(g, now);
+  return ok;
+}
+
+/** Presenter shows a spoken question on every screen (e.g. someone didn't hear it). */
+export function revealQuestion(g: Game): Result {
+  if (!g.q || g.q.stage === 'resolved') return { error: 'ما فيه سؤال مفتوح' };
+  g.q.revealed = true;
+  return ok;
+}
+
+/**
+ * Presenter corrects the board between questions (a wrong verdict, a misheard answer):
+ * set any cell to a team or back to neutral. A completed path ends the round as usual.
+ */
+export function setCellOwner(g: Game, cellId: string, owner: unknown): Result {
+  if (g.phase !== 'pick') return { error: 'عدّل اللوحة بين الأسئلة' };
+  if (owner !== 'green' && owner !== 'orange' && owner !== 'neutral') {
+    return { error: 'قيمة غير صالحة' };
+  }
+  const cell = g.cells.find((c) => c.id === cellId);
+  if (!cell) return { error: 'خلية غير موجودة' };
+  g.cells = g.cells.map((c) => (c.id === cellId ? { ...c, owner } : c));
+  for (const team of ['green', 'orange'] as const) {
+    const path = findWinningPath(g.cells, g.size, team);
+    if (path) {
+      g.winner = team;
+      g.winningPath = path;
+      g.scores[team] += 1;
+      g.phase = 'over';
+      break;
+    }
+  }
+  return ok;
+}
+
 /** Called by the room timer when the current deadline passes. */
 export function tick(g: Game, now: number, rosters?: OnlineRosters): boolean {
   const q = g.q;
@@ -420,6 +492,7 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
   if (!g) return null;
   const q = g.q;
   const resolved = q?.stage === 'resolved';
+  const textHidden = !!q && g.spoken && !q.revealed && !resolved && !opts.seesAnswer;
   return {
     size: g.size,
     cells: g.cells,
@@ -436,7 +509,8 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
           id: q.question.id,
           cellId: q.cellId,
           letter: q.question.letter,
-          text: q.question.question,
+          text: textHidden ? null : q.question.question,
+          spoken: g.spoken && !q.revealed,
           categoryLabel: q.question.categoryLabel,
           stage: q.stage,
           // Hide wrong guesses until resolved (except presenter) so typos/near-misses never leak to stealing team!

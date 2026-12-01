@@ -10,6 +10,7 @@ import {
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   type AnswerSeconds,
+  type BuzzOpen,
   type Judging,
   type RoomSettings,
   type RoomView,
@@ -21,11 +22,21 @@ const ROOM_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_PLAYERS = 30;
 const MAX_ROOMS = 2000;
 const MAX_SEEDED_SEEN = 600;
+/**
+ * The room stays with an owner who stepped away (phone locked, switched to WhatsApp to share the
+ * link) for this long before it passes to someone else.
+ */
+export const OWNER_GRACE_MS = 5 * 60 * 1000;
+/** Retry interval while a hand-over has to wait (mid-question). */
+export const OWNER_RECHECK_MS = 15_000;
+const BUZZ_OPEN_MODES: BuzzOpen[] = ['reading', 'instant', 'presenter'];
 
 export interface Player extends G.Contestant {
   token: string;
   /** Number of open sockets for this player (several tabs count once). */
   connected: number;
+  /** When the last socket closed (null while online). */
+  offlineSince?: number | null;
 }
 
 export interface Room {
@@ -37,6 +48,7 @@ export interface Room {
   seenIds: Set<string>;
   lastActive: number;
   timer: ReturnType<typeof setTimeout> | null;
+  ownerTimer?: ReturnType<typeof setTimeout> | null;
 }
 
 type Result = { ok: true } | { error: string };
@@ -68,6 +80,8 @@ export function createRoom(): Room | null {
       categories: [...DEFAULT_CATEGORIES],
       greenName: DEFAULT_TEAM_NAMES.green,
       orangeName: DEFAULT_TEAM_NAMES.orange,
+      spokenQuestion: true,
+      buzzOpen: 'instant',
     },
     game: null,
     seenIds: new Set(),
@@ -203,7 +217,13 @@ export function updateSettings(
   }
   if ((ANSWER_SECONDS as readonly number[]).includes(Number(s.answerSeconds))) {
     next.answerSeconds = Number(s.answerSeconds) as AnswerSeconds;
+  } else if (s.answerSeconds !== undefined && Number(s.answerSeconds) === 0) {
+    next.answerSeconds = 0;
   }
+  if (typeof s.spokenQuestion === 'boolean') next.spokenQuestion = s.spokenQuestion;
+  if (BUZZ_OPEN_MODES.includes(s.buzzOpen as BuzzOpen)) next.buzzOpen = s.buzzOpen as BuzzOpen;
+  // "No timer" only makes sense with a presenter running the clock by voice.
+  if (next.judging === 'auto' && next.answerSeconds === 0) next.answerSeconds = 15;
   if (s.categories !== undefined) {
     const parsed = sanitizeCategories(s.categories);
     if (parsed) next.categories = parsed;
@@ -222,6 +242,19 @@ export function updateSettings(
     if (owner && owner.seat === 'spectator') owner.seat = smallerTeam(room);
   }
   fixSeats(room);
+  return ok;
+}
+
+/** Owner moves a player to a team (or to watching), also mid-game between questions. */
+export function movePlayer(room: Room, id: unknown, seat: unknown): Result {
+  if (seat !== 'green' && seat !== 'orange' && seat !== 'spectator') {
+    return { error: 'فريق غير صالح' };
+  }
+  const target = [...room.players.values()].find((p) => p.id === id);
+  if (!target) return { error: 'اللاعب غير موجود' };
+  if (isPresenter(room, target)) return { error: 'المقدّم ما ينضم لفريق' };
+  if (room.game && room.game.phase === 'question') return { error: 'انتظر نهاية السؤال' };
+  target.seat = seat;
   return ok;
 }
 
@@ -246,6 +279,8 @@ function gameOptions(room: Room): G.GameOptions {
   return {
     judging: room.settings.judging,
     answerSeconds: room.settings.answerSeconds,
+    spoken: room.settings.spokenQuestion,
+    buzzOpen: room.settings.buzzOpen,
     categories: room.settings.categories,
     size: room.settings.boardSize,
     seedUsedIds: room.seenIds,
@@ -293,13 +328,23 @@ export function transferOwner(room: Room, id: unknown): Result {
   return ok;
 }
 
-/** When the owner leaves for good, hand the room to someone still online. */
-export function ensureOnlineOwner(room: Room) {
+/**
+ * Hand the room over only when the owner has really left: offline for OWNER_GRACE_MS.
+ * Stepping away for a moment (sharing the link on WhatsApp, locking the phone) keeps it.
+ * Returns how many ms until it is worth checking again, or null when nothing is pending.
+ */
+export function ensureOnlineOwner(room: Room, now = Date.now()): number | null {
   const owner = room.ownerToken ? room.players.get(room.ownerToken) : undefined;
-  if (owner && owner.connected > 0) return;
-  if (room.game && room.game.phase === 'question') return;
+  if (owner && owner.connected > 0) return null;
+  if (owner) {
+    const away = now - (owner.offlineSince ?? now);
+    if (away < OWNER_GRACE_MS) return OWNER_GRACE_MS - away;
+  }
   const next = [...room.players.values()].find((p) => p.connected > 0);
-  if (next && next !== owner) transferOwner(room, next.id);
+  if (!next) return null;
+  if (room.game && room.game.phase === 'question') return OWNER_RECHECK_MS;
+  transferOwner(room, next.id);
+  return null;
 }
 
 /** A team's active players in join order (online ones, or everyone if all are offline), presenter excluded. */
@@ -377,6 +422,7 @@ export function cleanupRooms(now = Date.now()) {
     const anyOnline = [...room.players.values()].some((p) => p.connected > 0);
     if (!anyOnline && now - room.lastActive > ROOM_TTL_MS) {
       if (room.timer) clearTimeout(room.timer);
+      if (room.ownerTimer) clearTimeout(room.ownerTimer);
       rooms.delete(code);
     }
   }

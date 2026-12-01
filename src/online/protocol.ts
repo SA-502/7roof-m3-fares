@@ -9,7 +9,16 @@ export type Judging = 'host' | 'auto';
 export type Seat = Team | 'spectator';
 
 export const ANSWER_SECONDS = [10, 15, 20, 30] as const;
-export type AnswerSeconds = (typeof ANSWER_SECONDS)[number];
+/** 0 = no timer at all (presenter mode only): the presenter controls every step. */
+export type AnswerSeconds = (typeof ANSWER_SECONDS)[number] | 0;
+
+/**
+ * When the buzzer unlocks (presenter mode; auto mode always uses `reading`).
+ * reading: after a short on-screen reading time.
+ * instant: right away, so whoever knows buzzes while the presenter is still reading (presenter stops).
+ * presenter: the presenter opens it by hand after finishing the question.
+ */
+export type BuzzOpen = 'reading' | 'instant' | 'presenter';
 
 export interface RoomSettings {
   judging: Judging;
@@ -18,6 +27,9 @@ export interface RoomSettings {
   categories: RealCategory[];
   greenName: string;
   orangeName: string;
+  /** Presenter mode: the presenter reads the question aloud; it is hidden on players' phones and the TV. */
+  spokenQuestion: boolean;
+  buzzOpen: BuzzOpen;
 }
 
 export interface PlayerView {
@@ -53,7 +65,10 @@ export interface QuestionView {
   id: string;
   cellId: string;
   letter: string;
-  text: string;
+  /** null while the presenter reads it aloud (spoken mode) and has not revealed it. */
+  text: string | null;
+  /** The question is being read aloud by the presenter (players don't see the text). */
+  spoken: boolean;
   categoryLabel: string;
   stage: QuestionStage;
   /** Shown only to presenter while live, and to everyone once resolved (never leaks to stealing team!). */
@@ -64,8 +79,8 @@ export interface QuestionView {
   answeringName: string | null;
   /** Server clock (ms). */
   deadline: number | null;
-  /** Server clock (ms) when the buzzer unlocks after reading time. */
-  buzzOpensAt: number;
+  /** Server clock (ms) when the buzzer unlocks; null while waiting for the presenter to open it. */
+  buzzOpensAt: number | null;
   /** Visible to the presenter at all times, to everyone once resolved. */
   answer: string | null;
   hint: string | null;

@@ -21,7 +21,7 @@ const player = (id: string, seat: 'green' | 'orange'): G.Contestant => ({
 });
 
 const firstNeutral = (g: G.Game) => g.cells.find((c) => c.owner === 'neutral')!.id;
-const open = (g: G.Game, extra = 0) => g.q!.buzzOpensAt + extra;
+const open = (g: G.Game, extra = 0) => g.q!.buzzOpensAt! + extra;
 const rightAnswer = (g: G.Game) => g.q!.question.answer;
 
 test('hex rhombus geometry is 100% transpose-symmetric between Green and Orange', () => {
@@ -226,5 +226,117 @@ test('rooms: custom team names, multi-category settings, mid-round seat lock, pr
   assert.ok('error' in R.startGame(room), 'needs at least 1 player per team besides presenter');
   R.joinRoom(room, null, 'نورة');
   assert.deepEqual(R.startGame(room), { ok: true });
+  R.rooms.delete(room.code);
+});
+
+test('presenter reads aloud: question hidden from players and TV, presenter opens the buzzer', () => {
+  const g = G.newGame({ ...opts('host'), spoken: true, buzzOpen: 'presenter' });
+  const fares = player('fares', 'green');
+  G.pickCell(g, firstNeutral(g), 1_000);
+
+  const playerView = G.viewOf(g, { seesAnswer: false })!.question!;
+  const presenterView = G.viewOf(g, { seesAnswer: true })!.question!;
+  assert.equal(playerView.text, null, 'players and display never see the spoken question');
+  assert.equal(playerView.spoken, true);
+  assert.ok(presenterView.text, 'presenter sees the text to read it');
+  assert.equal(g.q!.buzzOpensAt, null);
+  assert.equal(g.q!.deadline, null, 'no buzz countdown until the presenter opens it');
+  assert.ok('error' in G.buzz(g, fares, 60_000), 'buzzer locked until the presenter opens it');
+
+  assert.deepEqual(G.openBuzzer(g, 9_000), { ok: true });
+  assert.deepEqual(G.buzz(g, fares, 9_001), { ok: true });
+
+  // Reveal shows it to everyone; resolving always shows it.
+  assert.deepEqual(G.revealQuestion(g), { ok: true });
+  assert.ok(G.viewOf(g, { seesAnswer: false })!.question!.text);
+});
+
+test('instant buzzer lets players buzz while the presenter is still reading', () => {
+  const g = G.newGame({ ...opts('host'), spoken: true, buzzOpen: 'instant' });
+  const saad = player('saad', 'orange');
+  G.pickCell(g, firstNeutral(g), 0);
+  assert.equal(g.q!.buzzOpensAt, G.INSTANT_OPEN_MS);
+  assert.equal(g.q!.deadline, G.INSTANT_OPEN_MS + G.SPOKEN_BUZZ_WINDOW_MS);
+  assert.deepEqual(G.buzz(g, saad, G.INSTANT_OPEN_MS), { ok: true });
+});
+
+test('presenter mode without a timer never times out; presenter can fix the board', () => {
+  const g = G.newGame({ ...opts('host'), answerSeconds: 0, buzzOpen: 'reading' });
+  const fares = player('fares', 'green');
+  G.pickCell(g, firstNeutral(g), 0);
+  assert.equal(g.q!.deadline, null);
+  G.buzz(g, fares, open(g));
+  assert.equal(g.q!.deadline, null, 'no answer countdown');
+  assert.equal(G.tick(g, 10 ** 9), false, 'nothing expires on its own');
+  G.judge(g, false, fares, open(g, 5));
+  assert.equal(g.q!.stage, 'steal');
+  assert.equal(g.q!.deadline, null, 'no steal countdown');
+  G.skip(g, open(g, 6));
+  G.tick(g, open(g, 6) + G.RESULT_PAUSE_MS);
+  assert.equal(g.phase, 'pick');
+
+  // Board correction between questions
+  const id = firstNeutral(g);
+  assert.deepEqual(G.setCellOwner(g, id, 'orange'), { ok: true });
+  assert.equal(g.cells.find((c) => c.id === id)!.owner, 'orange');
+  assert.deepEqual(G.setCellOwner(g, id, 'neutral'), { ok: true });
+  assert.ok('error' in G.setCellOwner(g, id, 'purple'));
+
+  // Auto mode can't run without a clock
+  assert.equal(G.newGame({ ...opts('auto'), answerSeconds: 0 }).answerSeconds, 15);
+});
+
+test('owner who steps away keeps the room; it passes on only after the grace period', () => {
+  const room = R.createRoom()!;
+  const owner = (R.joinRoom(room, null, 'فارس') as { player: R.Player }).player;
+  const other = (R.joinRoom(room, null, 'سعد') as { player: R.Player }).player;
+  other.connected = 1;
+  owner.connected = 0;
+  owner.offlineSince = 0;
+
+  const wait = R.ensureOnlineOwner(room, 60_000);
+  assert.equal(wait, R.OWNER_GRACE_MS - 60_000, 'still waiting for the owner');
+  assert.equal(room.ownerToken, owner.token, 'sharing the link on WhatsApp keeps ownership');
+
+  // Owner comes back in time: nothing changes
+  owner.connected = 1;
+  owner.offlineSince = null;
+  assert.equal(R.ensureOnlineOwner(room, R.OWNER_GRACE_MS * 2), null);
+  assert.equal(room.ownerToken, owner.token);
+
+  // Owner really left
+  owner.connected = 0;
+  owner.offlineSince = 0;
+  assert.equal(R.ensureOnlineOwner(room, R.OWNER_GRACE_MS + 1), null);
+  assert.equal(room.ownerToken, other.token);
+  R.rooms.delete(room.code);
+});
+
+test('owner can move players between teams, but not mid-question; presenter settings persist', () => {
+  const room = R.createRoom()!;
+  const fares = (R.joinRoom(room, null, 'فارس') as { player: R.Player }).player;
+  const saad = (R.joinRoom(room, null, 'سعد') as { player: R.Player }).player;
+  const noura = (R.joinRoom(room, null, 'نورة') as { player: R.Player }).player;
+  R.updateSettings(room, { judging: 'host', spokenQuestion: true, buzzOpen: 'presenter', answerSeconds: 0 });
+  assert.equal(room.settings.buzzOpen, 'presenter');
+  assert.equal(room.settings.answerSeconds, 0);
+  assert.equal(fares.seat, 'spectator', 'presenter sits out');
+  assert.ok('error' in R.movePlayer(room, fares.id, 'green'), 'presenter never joins a team');
+
+  assert.deepEqual(R.movePlayer(room, saad.id, 'green'), { ok: true });
+  assert.deepEqual(R.movePlayer(room, noura.id, 'orange'), { ok: true });
+  assert.deepEqual(R.startGame(room), { ok: true });
+  assert.equal(room.game!.spoken, true);
+  assert.equal(room.game!.buzzOpen, 'presenter');
+
+  R.movePlayer(room, noura.id, 'green');
+  assert.equal(noura.seat, 'green', 'moving between questions is allowed');
+  R.movePlayer(room, noura.id, 'orange');
+  G.pickCell(room.game!, firstNeutral(room.game!), 0);
+  assert.ok('error' in R.movePlayer(room, noura.id, 'green'), 'locked during a question');
+
+  R.backToLobby(room);
+  R.updateSettings(room, { judging: 'auto' });
+  assert.equal(room.settings.answerSeconds, 15, 'auto mode always has a timer');
   R.rooms.delete(room.code);
 });

@@ -46,6 +46,22 @@ export function attachOnlineRooms(io: Server) {
     }, Math.max(0, deadline - Date.now()) + 20);
   };
 
+  /** Re-check ownership later instead of handing the room over the moment the owner's phone sleeps. */
+  const scheduleOwnerCheck = (room: R.Room) => {
+    if (room.ownerTimer) clearTimeout(room.ownerTimer);
+    room.ownerTimer = null;
+    const wait = R.ensureOnlineOwner(room, Date.now());
+    if (wait === null) return;
+    room.ownerTimer = setTimeout(() => {
+      room.ownerTimer = null;
+      if (!R.rooms.has(room.code)) return;
+      const before = room.ownerToken;
+      scheduleOwnerCheck(room);
+      if (room.ownerToken !== before) broadcast(room);
+    }, wait + 50);
+    room.ownerTimer.unref?.();
+  };
+
   io.on('connection', (socket: Socket) => {
     const data = () => socket.data as SocketData;
     const ctx = () => {
@@ -102,7 +118,8 @@ export function attachOnlineRooms(io: Server) {
       if (data().code) socket.leave(data().code!);
       if (room && player) {
         player.connected = Math.max(0, player.connected - 1);
-        R.ensureOnlineOwner(room);
+        if (player.connected === 0) player.offlineSince = Date.now();
+        scheduleOwnerCheck(room);
         broadcast(room);
       }
       socket.data = {};
@@ -122,6 +139,7 @@ export function attachOnlineRooms(io: Server) {
         if (!already) {
           leaveCurrent();
           res.player.connected += 1;
+          res.player.offlineSince = null;
           socket.data = { code: room.code, token: res.player.token } satisfies SocketData;
           socket.join(room.code);
         }
@@ -145,6 +163,10 @@ export function attachOnlineRooms(io: Server) {
     on('seat:set', (room, player, p) => R.setSeat(room, player, p.seat));
     on('settings:update', ownerOnly((room, _player, p) => R.updateSettings(room, p)));
     on('teams:shuffle', ownerOnly((room) => R.shuffleTeams(room)));
+    on(
+      'player:seat',
+      ownerOnly((room, _player, p) => R.movePlayer(room, p.id, p.seat))
+    );
     on('game:start', ownerOnly((room) => R.startGame(room)));
     on('game:lobby', ownerOnly((room) => R.backToLobby(room)));
     on(
@@ -214,6 +236,26 @@ export function attachOnlineRooms(io: Server) {
         if (g.judging === 'auto') return G.voteSwap(g, player, Date.now());
         return { error: 'تبديل السؤال بيد المقدم فقط' };
       })
+    );
+    on(
+      'q:openBuzz',
+      withGame((g, room, player) =>
+        R.isPresenter(room, player) ? G.openBuzzer(g, Date.now()) : { error: 'فتح الجرس للمقدّم فقط' }
+      )
+    );
+    on(
+      'q:reveal',
+      withGame((g, room, player) =>
+        R.isPresenter(room, player) ? G.revealQuestion(g) : { error: 'للمقدّم فقط' }
+      )
+    );
+    on(
+      'cell:set',
+      withGame((g, room, player, p) =>
+        R.isPresenter(room, player)
+          ? G.setCellOwner(g, String(p.cellId ?? ''), p.owner)
+          : { error: 'تعديل اللوحة للمقدّم فقط' }
+      )
     );
     on(
       'q:skip',
