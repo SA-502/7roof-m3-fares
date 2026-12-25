@@ -88,44 +88,56 @@ test('open buzzer + 1-question cooldown prevents one fast player from monopolizi
   assert.deepEqual(g.q!.cooldownPlayerIds, [], 'solo online player never gets locked out');
 });
 
-test('steal hides wrong typed guess, uses half time, supports claimSteal, and prevents double-cell turn swing', () => {
+test('after a miss: the other team may buzz, then it is open to everyone (auto mode, capped)', () => {
   const g = G.newGame(opts());
   const fares = player('fares', 'green');
   const saad = player('saad', 'orange');
   const faisal = player('faisal', 'orange');
   const rosters: G.OnlineRosters = { green: [fares], orange: [saad, faisal] };
+  const view = () => G.viewOf(g, { seesAnswer: false })!.question!;
 
-  // Green's turn to pick
-  assert.equal(g.turn, 'green');
-  const cellId = firstNeutral(g);
-  G.pickCell(g, cellId, 0, rosters);
+  G.pickCell(g, firstNeutral(g), 0, rosters);
   G.buzz(g, fares, open(g), rosters);
+  let t = open(g, 1_000);
+  G.answer(g, fares, 'تخمين قريب خاطئ', t, rosters);
 
-  const wrongAt = open(g, 1000);
-  G.answer(g, fares, 'تخمين قريب خاطئ', wrongAt, rosters);
+  assert.deepEqual([view().stage, view().chance, view().buzzTeam], ['buzz', 'second', 'orange']);
+  assert.deepEqual(view().wrongGuesses, [], 'the wrong guess stays hidden while the question is live');
+  assert.ok('error' in G.buzz(g, fares, t + 5_000, rosters), 'only the other team for now');
 
-  assert.equal(g.q!.stage, 'steal');
-  assert.equal(g.q!.answeringTeam, 'orange');
-  // Half-time steal for 15s -> 8s (8000ms)
-  assert.equal(g.q!.deadline, wrongAt + 8_000);
+  // Orange lets it pass: open to everyone, including Fares again
+  t += G.SECOND_CHANCE_MS;
+  G.tick(g, t, rosters);
+  assert.deepEqual([view().stage, view().chance, view().buzzTeam], ['buzz', 'open', null]);
+  const end = t + G.OPEN_WINDOW_MS;
+  assert.equal(g.q!.deadline, end);
+  assert.deepEqual(G.buzz(g, fares, t + 1, rosters), { ok: true });
+  G.answer(g, fares, 'خطأ ثاني', t + 2, rosters);
+  assert.ok('error' in G.buzz(g, fares, t + 3, rosters), 'short wait so others get a go');
+  assert.deepEqual(G.buzz(g, faisal, t + 3, rosters), { ok: true });
+  G.answer(g, faisal, 'خطأ ثالث', t + 4, rosters);
+  assert.equal(g.q!.deadline, end, 'misses do not extend the open time');
+  assert.deepEqual(G.buzz(g, fares, t + 4_000, rosters), { ok: true });
+  G.answer(g, fares, rightAnswer(g), t + 4_001, rosters);
+  assert.equal(g.q!.result!.winner, 'green');
+  assert.equal(view().wrongGuesses.length, 3);
+});
 
-  // Wrong guess MUST stay hidden from players during steal!
-  const playerViewDuringSteal = G.viewOf(g, { seesAnswer: false })!.question!;
-  assert.deepEqual(playerViewDuringSteal.wrongGuesses, []);
-
-  // Saad claims the steal for Orange, locking out accidental collision from Faisal
-  assert.deepEqual(G.claimSteal(g, saad), { ok: true });
-  assert.ok('error' in G.claimSteal(g, faisal), 'second teammate cannot overwrite claim');
-  assert.ok('error' in G.answer(g, faisal, rightAnswer(g), wrongAt + 500, rosters));
-  assert.deepEqual(G.answer(g, saad, rightAnswer(g), wrongAt + 500, rosters), { ok: true });
-
-  // Once resolved, wrong guesses are revealed to everyone
-  const resolvedView = G.viewOf(g, { seesAnswer: false })!.question!;
-  assert.equal(resolvedView.wrongGuesses.length, 1);
-
-  // Orange stole Green's pick -> Green gets the next pick (no 2-cell snowball for Orange!)
-  G.tick(g, wrongAt + 500 + G.RESULT_PAUSE_MS, rosters);
-  assert.equal(g.turn, 'green');
+test('auto open time ends even if someone is mid-answer when it runs out', () => {
+  const g = G.newGame(opts());
+  const fares = player('fares', 'green');
+  const saad = player('saad', 'orange');
+  const rosters: G.OnlineRosters = { green: [fares], orange: [saad] };
+  G.pickCell(g, firstNeutral(g), 0, rosters);
+  G.buzz(g, fares, open(g), rosters);
+  G.answer(g, fares, 'خطأ', open(g, 1), rosters);
+  G.buzz(g, saad, open(g, 2), rosters);
+  G.answer(g, saad, 'خطأ', open(g, 3), rosters);
+  const end = g.q!.openUntil!;
+  G.buzz(g, fares, end - 1, rosters);
+  assert.equal(G.tick(g, end, rosters), false, 'they still get their answer time');
+  G.tick(g, end + 15_000, rosters);
+  assert.equal(g.q!.stage, 'resolved');
 });
 
 test('unanswered question refreshes cell letter and alternates turn', () => {
@@ -257,12 +269,12 @@ test('presenter reads: the question text and id never reach players or displays'
   G.buzz(g, fares, 1_500, rosters);
   check('answer');
   G.judge(g, false, fares, 2_000, 'green', rosters);
-  check('steal');
+  check('buzz');
   G.judge(g, true, null, 3_000, 'orange', rosters);
   check('resolved');
 });
 
-test('presenter reads: buzzer opens on the first word, and the steal clock waits for a full re-read', () => {
+test('presenter reads: buzz may interrupt, then second chance, then open time with no clock', () => {
   const g = G.newGame(oralOpts());
   const fares = player('fares', 'green');
   const saad = player('saad', 'orange');
@@ -280,17 +292,73 @@ test('presenter reads: buzzer opens on the first word, and the steal clock waits
   assert.ok(g.q!.deadline! > 1_000 + G.BUZZ_WINDOW_MS, 'reading time is added to the window');
   assert.deepEqual(G.buzz(g, fares, 1_050, rosters), { ok: true }, 'may interrupt the reading');
 
-  // Fares runs out of time just before the presenter taps "wrong": Orange must keep its steal
-  G.tick(g, 1_050 + 15_000, rosters);
-  assert.equal(g.q!.stage, 'steal');
+  // Fares runs out of time just before the presenter taps "wrong": Orange must keep its chance
+  G.tick(g, 16_050, rosters);
+  assert.equal(g.q!.buzzTeam, 'orange');
+  assert.ok(g.q!.deadline! > 16_050 + G.SECOND_CHANCE_MS, 'time to hear the question again');
   assert.ok('error' in G.judge(g, false, fares, 16_100, 'green', rosters));
-  assert.equal(g.q!.stage, 'steal');
+  G.buzz(g, saad, 16_200, rosters);
+  assert.ok('error' in G.judge(g, false, saad, 16_300, 'green', rosters));
+  assert.equal(g.q!.answeringTeam, 'orange');
 
+  G.judge(g, false, saad, 17_000, 'orange', rosters);
+  assert.equal(g.q!.chance, 'open');
   assert.equal(g.q!.deadline, null);
-  assert.equal(G.tick(g, 10 * 60_000), false, 'the steal clock waits for the presenter');
-  assert.deepEqual(G.startStealClock(g, 30_000), { ok: true });
-  assert.equal(g.q!.deadline, 38_000);
-  assert.ok('error' in G.startStealClock(g, 31_000), 'the clock cannot be restarted');
+  assert.equal(G.tick(g, 60 * 60_000, rosters), false, 'open time never runs out with a presenter');
+  assert.deepEqual(G.buzz(g, fares, 60 * 60_000, rosters), { ok: true });
+});
+
+test('undo takes back each presenter step, including a won round, and a double tap takes back one', () => {
+  const g = G.newGame(oralOpts());
+  const fares = player('fares', 'green');
+  const saad = player('saad', 'orange');
+  const rosters: G.OnlineRosters = { green: [fares], orange: [saad] };
+  const last = () => G.viewOf(g, { seesAnswer: true })!.undo!;
+
+  // Green is one cell away from winning
+  const target = g.cells.find((c) => c.row === 4 && c.col === 0)!.id;
+  g.cells = g.cells.map((c) => (c.col === 0 && c.id !== target ? { ...c, owner: 'green' } : c));
+  G.pickCell(g, target, 0, rosters);
+  const text = g.q!.question.question;
+  G.startReading(g, 1_000);
+  G.buzz(g, fares, 2_000, rosters);
+  G.judge(g, true, fares, 3_000, 'green', rosters);
+  G.tick(g, 3_000 + G.RESULT_PAUSE_MS, rosters);
+  assert.equal(g.phase, 'over', 'this board is won by that verdict');
+  assert.deepEqual([g.scores.green, fares.correct, g.roundStats.green.correct], [1, 1, 1]);
+  assert.equal(G.viewOf(g, { seesAnswer: false })!.undo, null, 'players are not offered undo');
+
+  // Wrong tap: take the verdict back
+  const step = last();
+  assert.deepEqual(G.undo(g, step.id, 20_000), { ok: true });
+  assert.ok('error' in G.undo(g, step.id, 20_001), 'double tap');
+  assert.deepEqual([g.phase, g.q!.stage, g.winner], ['question', 'answer', null]);
+  assert.deepEqual([g.scores.green, fares.correct, g.roundStats.green.correct], [0, 0, 0]);
+  assert.equal(g.q!.question.question, text);
+  assert.equal(g.cells.find((c) => c.id === target)!.owner, 'neutral');
+  assert.ok(g.q!.deadline! >= 20_000 + G.UNDO_MIN_MS, 'the clock leaves time to judge again');
+
+  // Wrong verdict → undo → the answering player is back
+  G.judge(g, false, fares, 21_000, 'green', rosters);
+  assert.equal(g.q!.chance, 'second');
+  G.undo(g, last().id, 22_000);
+  assert.deepEqual([g.q!.stage, g.q!.answeringPlayerId, g.q!.chance], ['answer', 'fares', 'first']);
+  assert.equal(g.roundStats.green.wrong, 0);
+
+  // Skip, then the board moved on to another letter: undo returns first to the pick, then to the question
+  G.skip(g, 23_000);
+  G.tick(g, 23_000 + G.RESULT_PAUSE_MS, rosters);
+  G.pickCell(g, firstNeutral(g), 30_000, rosters);
+  G.undo(g, last().id, 31_000);
+  assert.equal(g.phase, 'pick');
+  G.undo(g, last().id, 32_000);
+  assert.deepEqual([g.q!.question.question, g.q!.stage], [text, 'answer']);
+
+  // Back to the start of the letter, and nothing is left to undo
+  G.undo(g, last().id, 33_000);
+  assert.equal(g.phase, 'pick');
+  assert.deepEqual(g.pickCounts, { green: 0, orange: 0 });
+  assert.equal(G.viewOf(g, { seesAnswer: true })!.undo, null);
 });
 
 test('presenter keeps the role through a short disconnect, then the open question is dropped', () => {

@@ -189,12 +189,13 @@ export function attachOnlineRooms(io: Server) {
       })
     );
     const presenterOnly =
-      (fn: (g: G.Game) => Outcome) =>
-      (g: G.Game, room: R.Room, player: R.Player): Outcome =>
-        R.isPresenter(room, player) ? fn(g) : { error: 'هذا للمقدم فقط' };
+      (fn: (g: G.Game, p: Record<string, unknown>) => Outcome) =>
+      (g: G.Game, room: R.Room, player: R.Player, p: Record<string, unknown>): Outcome =>
+        R.isPresenter(room, player) ? fn(g, p) : { error: 'هذا للمقدم فقط' };
 
     on('q:startReading', withGame(presenterOnly((g) => G.startReading(g, Date.now()))));
-    on('q:startStealClock', withGame(presenterOnly((g) => G.startStealClock(g, Date.now()))));
+    on('q:openToAll', withGame(presenterOnly((g) => G.openToAll(g, Date.now()))));
+    on('q:undo', withGame(presenterOnly((g, p) => G.undo(g, Number(p.id), Date.now()))));
     on(
       'q:buzz',
       withGame((g, room, player) =>
@@ -202,10 +203,6 @@ export function attachOnlineRooms(io: Server) {
           ? { error: 'المقدم ما يضغط الجرس' }
           : G.buzz(g, player, Date.now(), R.onlineRosters(room))
       )
-    );
-    on(
-      'q:claimSteal',
-      withGame((g, _room, player) => G.claimSteal(g, player))
     );
     on(
       'q:answer',

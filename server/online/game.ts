@@ -7,6 +7,7 @@ import { DEFAULT_CATEGORIES } from '../../src/types/game';
 import { createBoard, findWinningPath, replaceCellLetter } from '../../src/utils/hexLogic';
 import { isArabicAnswerMatch, pickBankQuestion } from '../../src/data/questionsBank';
 import type {
+  BuzzChance,
   GameView,
   Judging,
   OnlinePhase,
@@ -17,6 +18,15 @@ import type {
 } from '../../src/online/protocol';
 
 export const BUZZ_WINDOW_MS = 25_000;
+/** How long the second team has to decide to buzz (plus the re-read when the presenter reads aloud). */
+export const SECOND_CHANCE_MS = 10_000;
+/** Auto mode has nobody to end the question, so its open time is capped. */
+export const OPEN_WINDOW_MS = 30_000;
+/** Whoever just missed waits this long before buzzing again. */
+export const RETRY_LOCK_MS = 3_000;
+/** After an undo, a restored clock never has less than this left. */
+export const UNDO_MIN_MS = 10_000;
+const MAX_UNDO = 30;
 export const RESULT_PAUSE_MS = 3_200;
 export const MAX_ANSWER_LENGTH = 60;
 /**
@@ -32,10 +42,6 @@ export function readingTimeMs(text: string): number {
 /** How long a presenter may take to read a question aloud (unhurried Arabic speech plus a margin). */
 export function speakingTimeMs(text: string): number {
   return Math.min(20_000, 3_000 + text.length * 110);
-}
-
-export function stealSeconds(answerSeconds: number): number {
-  return Math.max(7, Math.ceil(answerSeconds / 2));
 }
 
 export interface Contestant {
@@ -58,6 +64,11 @@ interface ActiveQuestion {
   deadline: number | null;
   /** Server time when the buzzer unlocks. */
   buzzOpensAt: number;
+  chance: BuzzChance;
+  buzzTeam: Team | null;
+  retry: { playerId: string; at: number } | null;
+  /** Auto mode: when the open time ends for good. */
+  openUntil: number | null;
   wrongGuesses: WrongGuess[];
   result: QuestionResult | null;
   cooldownPlayerIds: string[];
@@ -65,6 +76,30 @@ interface ActiveQuestion {
   swapped: boolean;
   nextTurn: Team;
   rosters: OnlineRosters;
+}
+
+/** Everything a presenter's step can change. Values are replaced or copied, never shared and mutated. */
+type Undoable = Pick<
+  Game,
+  | 'cells'
+  | 'phase'
+  | 'turn'
+  | 'q'
+  | 'scores'
+  | 'winner'
+  | 'winningPath'
+  | 'pickCounts'
+  | 'lastBuzzerByTeam'
+  | 'roundStats'
+>;
+
+interface UndoStep {
+  id: number;
+  label: string;
+  at: number;
+  before: Undoable;
+  /** Player who was given a point by this step. */
+  credited: Contestant | null;
 }
 
 export interface Game {
@@ -89,6 +124,10 @@ export interface Game {
   /** Tracks who buzzed on the immediately preceding question for each team (1-question cooldown). */
   lastBuzzerByTeam: Record<Team, string | null>;
   roundStats: { green: OnlineTeamStats; orange: OnlineTeamStats };
+  /** Presenter mode: steps that can be taken back, latest last. */
+  undoSteps: UndoStep[];
+  nextUndoId: number;
+  undoCount: number;
 }
 
 type Result = { ok: true } | { error: string };
@@ -131,7 +170,60 @@ export function newGame(opts: GameOptions, previous?: Game | null): Game {
       green: { correct: 0, wrong: 0 },
       orange: { correct: 0, wrong: 0 },
     },
+    undoSteps: [],
+    nextUndoId: 1,
+    undoCount: 0,
   };
+}
+
+function snapshot(g: Game): Undoable {
+  return {
+    cells: g.cells,
+    phase: g.phase,
+    turn: g.turn,
+    q: g.q && {
+      ...g.q,
+      wrongGuesses: [...g.q.wrongGuesses],
+      swapVotes: { ...g.q.swapVotes },
+    },
+    scores: { ...g.scores },
+    winner: g.winner,
+    winningPath: g.winningPath,
+    pickCounts: { ...g.pickCounts },
+    lastBuzzerByTeam: { ...g.lastBuzzerByTeam },
+    roundStats: { green: { ...g.roundStats.green }, orange: { ...g.roundStats.orange } },
+  };
+}
+
+/** Remember the state before a step, so the presenter can take it back. Auto mode has no judge to err. */
+function remember(g: Game, label: string, now: number, credited: Contestant | null = null) {
+  if (g.judging !== 'host') return;
+  g.undoSteps.push({ id: g.nextUndoId++, label, at: now, before: snapshot(g), credited });
+  if (g.undoSteps.length > MAX_UNDO) g.undoSteps.shift();
+}
+
+/**
+ * Presenter takes back the last step, even after the next letter was opened or the round was won.
+ * `id` is the step they saw on screen, so a double tap cannot take back two.
+ */
+export function undo(g: Game, id: number, now: number): Result {
+  const step = g.undoSteps[g.undoSteps.length - 1];
+  if (!step) return { error: 'ما فيه شي تتراجع عنه' };
+  if (step.id !== id) return { error: 'تغيّرت آخر حركة، شيّك وحاول مرة ثانية' };
+  g.undoSteps.pop();
+  Object.assign(g, step.before);
+  if (step.credited) step.credited.correct = Math.max(0, step.credited.correct - 1);
+
+  // Clocks continue from where they stood when the step was taken
+  const q = g.q;
+  const away = now - step.at;
+  if (q) {
+    if (q.deadline !== null) q.deadline = Math.max(q.deadline + away, now + UNDO_MIN_MS);
+    if (q.buzzOpensAt > step.at) q.buzzOpensAt += away;
+    q.retry = null;
+  }
+  g.undoCount += 1;
+  return ok;
 }
 
 function drawQuestion(g: Game, letter: string): TriviaQuestion | null {
@@ -173,6 +265,10 @@ function setQuestion(
     answeringName: null,
     deadline: oral ? null : buzzOpensAt + BUZZ_WINDOW_MS,
     buzzOpensAt,
+    chance: 'first',
+    buzzTeam: null,
+    retry: null,
+    openUntil: null,
     wrongGuesses: [],
     result: null,
     cooldownPlayerIds,
@@ -201,6 +297,7 @@ export function pickCell(
   const question = drawQuestion(g, cell.letter);
   if (!question) return { error: 'ما فيه أسئلة لهذا الحرف' };
 
+  remember(g, 'اختيار الحرف', now);
   const cooldownIds = computeCooldownIds(g, rosters);
   // Consume cooldowns now so nobody stays locked out for more than 1 question
   g.lastBuzzerByTeam = { green: null, orange: null };
@@ -219,20 +316,14 @@ export function startReading(g: Game, now: number): Result {
   return ok;
 }
 
-/** The presenter finished re-reading the question to the stealing team: their clock starts now. */
-export function startStealClock(g: Game, now: number): Result {
-  const q = g.q;
-  if (!q || q.stage !== 'steal' || q.deadline !== null) return { error: 'الوقت شغّال من قبل' };
-  q.deadline = now + stealSeconds(g.answerSeconds) * 1000;
-  return ok;
-}
-
 /** Presenter in host mode swaps the question immediately before anyone buzzes. */
 export function swapQuestion(g: Game, now: number): Result {
-  if (!g.q || (g.q.stage !== 'buzz' && g.q.stage !== 'ready')) return { error: 'ما تقدر تغيّر السؤال الحين' };
+  if (!g.q || (g.q.stage !== 'buzz' && g.q.stage !== 'ready'))
+    return { error: 'ما تقدر تغيّر السؤال الحين' };
   const cell = g.cells.find((c) => c.id === g.q!.cellId)!;
   const question = drawQuestion(g, cell.letter);
   if (!question) return { error: 'ما فيه سؤال بديل' };
+  remember(g, 'تبديل السؤال', now);
   setQuestion(g, cell.id, question, now, g.q.cooldownPlayerIds, g.q.rosters, true);
   return ok;
 }
@@ -242,7 +333,9 @@ export function swapQuestion(g: Game, now: number): Result {
  * (max once per cell turn) so no single player/owner can fish for easy questions.
  */
 export function voteSwap(g: Game, player: Contestant, now: number): Result {
-  if (!g.q || g.q.stage !== 'buzz') return { error: 'التصويت متاح قبل ضغط الجرس فقط' };
+  if (!g.q || g.q.stage !== 'buzz' || g.q.chance !== 'first') {
+    return { error: 'التصويت متاح قبل ضغط الجرس فقط' };
+  }
   if (g.q.swapped) return { error: 'تم تبديل السؤال مرة لهذا الحرف' };
   if (player.seat !== 'green' && player.seat !== 'orange') {
     return { error: 'التصويت لأعضاء الفريقين فقط' };
@@ -260,9 +353,14 @@ export function buzz(g: Game, player: Contestant, now: number, rosters?: OnlineR
   if (player.seat === 'spectator') return { error: 'انضم لفريق عشان تضغط الجرس' };
   if (rosters) g.q.rosters = rosters;
 
+  if (g.q.buzzTeam && g.q.buzzTeam !== player.seat) return { error: 'الفرصة الحين للفريق الثاني' };
+  if (g.q.retry?.playerId === player.id && now < g.q.retry.at - BUZZ_OPEN_GRACE_MS) {
+    return { error: 'توّك جاوبت، انتظر لحظة' };
+  }
+
   const liveTeamCount = g.q.rosters[player.seat].length;
-  // Enforce 1-question cooldown only if at least one other teammate is currently online
-  if (g.q.cooldownPlayerIds.includes(player.id) && liveTeamCount >= 2) {
+  // Enforce 1-question cooldown only on the first chance, and only if at least one other teammate is currently online
+  if (g.q.chance === 'first' && g.q.cooldownPlayerIds.includes(player.id) && liveTeamCount >= 2) {
     return { error: 'أنت في استراحة هذا السؤال لإعطاء فرصة لزملائك!' };
   }
   if (now < g.q.buzzOpensAt - BUZZ_OPEN_GRACE_MS) return { error: 'انتظر يفتح الجرس' };
@@ -272,7 +370,8 @@ export function buzz(g: Game, player: Contestant, now: number, rosters?: OnlineR
   g.q.answeringPlayerId = player.id;
   g.q.answeringName = player.name;
   g.q.deadline = now + g.answerSeconds * 1000;
-  g.lastBuzzerByTeam[player.seat] = player.id;
+  // Later chances are not a race, so only winning the first one costs a rest
+  if (g.q.chance === 'first') g.lastBuzzerByTeam[player.seat] = player.id;
   return ok;
 }
 
@@ -290,7 +389,7 @@ function resolve(
 
   if (winner) {
     g.roundStats[winner].correct += 1;
-    // The team that lost the cell gets to pick the next letter (prevents steal + pick double-cell swings)
+    // The team that lost the cell gets to pick the next letter (prevents double-cell swings)
     q.nextTurn = other(winner);
     g.cells = g.cells.map((c) => (c.id === q.cellId ? { ...c, owner: winner } : c));
     const path = findWinningPath(g.cells, g.size, winner);
@@ -304,56 +403,46 @@ function resolve(
   }
 }
 
-/** A wrong answer or timeout: give the other team one shorter steal window; otherwise nobody gets the letter. */
-function miss(g: Game, reason: 'wrong' | 'timeout', now: number, rosters?: OnlineRosters) {
+/** Anyone may buzz, again and again, until a right answer (or, without a presenter, until time is up). */
+function openToEveryone(g: Game, now: number, reason: 'wrong' | 'timeout' = 'timeout') {
   const q = g.q!;
-  if (rosters) q.rosters = rosters;
-  if (q.answeringTeam) {
-    g.roundStats[q.answeringTeam].wrong += 1;
-  }
-
-  if (q.stage === 'answer' && q.answeringTeam) {
-    const stealTeam = other(q.answeringTeam);
-    const stealMembers = q.rosters[stealTeam];
-    q.stage = 'steal';
-    q.answeringTeam = stealTeam;
-    if (g.judging === 'auto' && stealMembers.length === 1) {
-      q.answeringPlayerId = stealMembers[0].id;
-      q.answeringName = stealMembers[0].name;
-    } else {
-      q.answeringPlayerId = null;
-      q.answeringName = null;
-    }
-    // The first team may have cut the presenter off, so the stealing team hears the question in full first.
-    q.deadline = g.presenterReads ? null : now + stealSeconds(g.answerSeconds) * 1000;
-    return;
-  }
-  resolve(g, null, null, reason, now);
+  q.chance = 'open';
+  q.buzzTeam = null;
+  if (g.judging === 'auto') q.openUntil ??= now + OPEN_WINDOW_MS;
+  q.deadline = q.openUntil;
+  if (q.openUntil !== null && now >= q.openUntil) resolve(g, null, null, reason, now);
 }
 
-/** During steal in auto mode, a teammate claims the keyboard so two teammates don't collide. */
-export function claimSteal(g: Game, player: Contestant): Result {
-  if (g.judging !== 'auto') return { error: 'المقدم يحكم شفهياً في هذا الوضع' };
+/** Presenter: the second team doesn't want it, so open the time to everyone now. */
+export function openToAll(g: Game, now: number): Result {
   const q = g.q;
-  if (!q || q.stage !== 'steal') return { error: 'ما فيه فرصة سرقة حالياً' };
-  if (player.seat !== q.answeringTeam) return { error: 'فرصة السرقة للفريق الآخر' };
-  if (q.answeringPlayerId && q.answeringPlayerId !== player.id) {
-    return { error: `${q.answeringName ?? 'زميلك'} استلم الإجابة بالفعل` };
-  }
-  q.answeringPlayerId = player.id;
-  q.answeringName = player.name;
+  if (!q || q.stage !== 'buzz' || q.chance !== 'second') return { error: 'الوقت مفتوح للكل من قبل' };
+  remember(g, 'فتح الوقت للكل', now);
+  openToEveryone(g, now);
   return ok;
 }
 
-function canAnswer(g: Game, player: Contestant): boolean {
-  const q = g.q;
-  if (!q || player.seat === 'spectator') return false;
-  if (q.stage === 'answer') return q.answeringPlayerId === player.id;
-  if (q.stage === 'steal') {
-    if (q.answeringTeam !== player.seat) return false;
-    return q.answeringPlayerId === null || q.answeringPlayerId === player.id;
+/** A wrong answer or timeout: the other team may buzz next if they want; after that it is open to everyone. */
+function miss(g: Game, reason: 'wrong' | 'timeout', now: number, rosters?: OnlineRosters) {
+  const q = g.q!;
+  if (rosters) q.rosters = rosters;
+  const missed = q.answeringTeam!;
+  g.roundStats[missed].wrong += 1;
+  q.retry = q.answeringPlayerId ? { playerId: q.answeringPlayerId, at: now + RETRY_LOCK_MS } : null;
+  q.stage = 'buzz';
+  q.answeringTeam = null;
+  q.answeringPlayerId = null;
+  q.answeringName = null;
+
+  if (q.chance === 'first') {
+    q.chance = 'second';
+    q.buzzTeam = other(missed);
+    // The first team may have cut the presenter off, so leave time to read the question again in full
+    const reread = g.presenterReads ? speakingTimeMs(q.question.question) : 0;
+    q.deadline = now + reread + SECOND_CHANCE_MS;
+    return;
   }
-  return false;
+  openToEveryone(g, now, reason);
 }
 
 /** Auto mode: the answering player types the answer and the server checks it with smart Arabic matching. */
@@ -366,12 +455,9 @@ export function answer(
 ): Result {
   if (g.judging !== 'auto') return { error: 'المقدم هو اللي يحكم في هذا الوضع' };
   const q = g.q;
-  if (!q || !canAnswer(g, player)) return { error: 'مو دورك تجاوب' };
+  if (!q || q.stage !== 'answer' || q.answeringPlayerId !== player.id) return { error: 'مو دورك تجاوب' };
   const typed = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_ANSWER_LENGTH);
   if (!typed) return { error: 'اكتب الإجابة' };
-
-  q.answeringPlayerId = player.id;
-  q.answeringName = player.name;
 
   if (isArabicAnswerMatch(typed, q.question.answer, q.question.acceptedAnswers)) {
     player.correct += 1;
@@ -387,7 +473,7 @@ export function answer(
  * Host mode: the presenter judges. `team` lets them award the letter to either team at any point
  * of an open question; without it, the verdict applies to the team currently answering.
  * A "wrong" verdict naming a team that is no longer answering is refused, so a tap that lands just
- * after the clock ran out cannot burn the other team's steal.
+ * after the clock ran out cannot burn the other team's chance.
  */
 export function judge(
   g: Game,
@@ -405,12 +491,15 @@ export function judge(
     const winner = team ?? q.answeringTeam;
     if (!winner) return { error: 'اختر الفريق اللي جاوب صح' };
     const byAnswerer = q.answeringTeam === winner;
-    if (byAnswerer && answeredBy && answeredBy.seat === winner) answeredBy.correct += 1;
+    const credited = byAnswerer && answeredBy?.seat === winner ? answeredBy : null;
+    remember(g, 'الحكم بصح', now, credited);
+    if (credited) credited.correct += 1;
     resolve(g, winner, byAnswerer ? q.answeringName : null, 'correct', now);
     return ok;
   }
-  if (q.stage !== 'answer' && q.stage !== 'steal') return { error: 'ما أحد يجاوب الحين' };
+  if (q.stage !== 'answer') return { error: 'ما أحد يجاوب الحين' };
   if (team && team !== q.answeringTeam) return { error: 'انتهى وقتهم، الدور على الفريق الثاني' };
+  remember(g, 'الحكم بخطأ', now);
   miss(g, 'wrong', now, rosters);
   return ok;
 }
@@ -418,6 +507,7 @@ export function judge(
 /** Presenter in host mode ends the question without a winner (letter will refresh automatically). */
 export function skip(g: Game, now: number): Result {
   if (!g.q || g.q.stage === 'resolved') return { error: 'ما فيه سؤال مفتوح' };
+  remember(g, 'التخطي', now);
   resolve(g, null, null, 'skipped', now);
   return ok;
 }
@@ -426,9 +516,13 @@ export function skip(g: Game, now: number): Result {
 export function tick(g: Game, now: number, rosters?: OnlineRosters): boolean {
   const q = g.q;
   if (g.phase !== 'question' || !q || q.deadline === null || now < q.deadline) return false;
-  if (q.stage === 'buzz') {
+  if (q.stage === 'buzz' && q.chance === 'second') {
+    openToEveryone(g, now);
+  } else if (q.stage === 'buzz') {
+    remember(g, 'انتهاء الوقت', now);
     resolve(g, null, null, 'timeout', now);
-  } else if (q.stage === 'answer' || q.stage === 'steal') {
+  } else if (q.stage === 'answer') {
+    remember(g, 'انتهاء الوقت', now);
     miss(g, 'timeout', now, rosters);
   } else {
     // resolved: if nobody won the cell, replace its letter so the board never stalls on one letter
@@ -455,6 +549,7 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
   if (!g) return null;
   const q = g.q;
   const resolved = q?.stage === 'resolved';
+  const lastStep = g.undoSteps[g.undoSteps.length - 1];
   const hideText = g.presenterReads && !opts.seesAnswer;
   return {
     size: g.size,
@@ -467,6 +562,8 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
     winner: g.phase === 'over' || resolved ? g.winner : null,
     winningPath: g.phase === 'over' || resolved ? g.winningPath : null,
     roundStats: g.roundStats,
+    undo: opts.seesAnswer && lastStep ? { id: lastStep.id, label: lastStep.label } : null,
+    undoCount: g.undoCount,
     question: q
       ? {
           id: hideText && !resolved ? null : q.question.id,
@@ -475,7 +572,7 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
           text: hideText ? null : q.question.question,
           categoryLabel: q.question.categoryLabel,
           stage: q.stage,
-          // Hide wrong guesses until resolved (except presenter) so typos/near-misses never leak to stealing team!
+          // Hide wrong guesses until resolved (except presenter) so typos/near-misses never leak to the other team!
           wrongGuesses: opts.seesAnswer || resolved ? q.wrongGuesses : [],
           answeringTeam: q.answeringTeam,
           answeringPlayerId: q.answeringPlayerId,
@@ -485,9 +582,12 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
           answer: opts.seesAnswer || resolved ? q.question.answer : null,
           hint: opts.seesAnswer ? q.question.hint : null,
           result: q.result,
+          chance: q.chance,
+          buzzTeam: q.buzzTeam,
+          retry: q.retry,
           cooldownPlayerIds: q.cooldownPlayerIds,
           swapVotes: q.swapVotes,
-          canSwap: g.judging === 'auto' && q.stage === 'buzz' && !q.swapped,
+          canSwap: g.judging === 'auto' && q.stage === 'buzz' && q.chance === 'first' && !q.swapped,
         }
       : null,
   };

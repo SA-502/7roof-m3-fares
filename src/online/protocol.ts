@@ -36,14 +36,20 @@ export interface PlayerView {
 
 /**
  * ready: (presenter reads) only the presenter has the question; the buzzer is locked until they start reading.
- * buzz: question is up; after reading time, any active player not on 1-question cooldown may buzz.
+ * buzz: question is up and the buzzer is open to whoever `BuzzChance` allows. When the presenter reads
+ *   aloud it is open from the first word, so a buzz can interrupt them.
  * answer: the buzzing player answers (auto: types answer; host: says it out loud, presenter judges).
- *   When the presenter reads aloud, the buzzer is open from the first word, so a buzz can interrupt them.
- * steal: the other team gets one shorter chance to steal the cell. When the presenter reads aloud,
- *   the clock waits (deadline is null) until they have re-read the question in full to that team.
  * resolved: result & wrong guesses are revealed briefly, then the round continues.
  */
-export type QuestionStage = 'ready' | 'buzz' | 'answer' | 'steal' | 'resolved';
+export type QuestionStage = 'ready' | 'buzz' | 'answer' | 'resolved';
+
+/**
+ * Who may buzz, in order; each wrong answer or timeout moves on:
+ * first: anyone on either team (reading lock and 1-question cooldown apply).
+ * second: only the team that has not answered yet, if they want it.
+ * open: anyone, as many times as they like. With a presenter there is no clock at all.
+ */
+export type BuzzChance = 'first' | 'second' | 'open';
 
 export interface QuestionResult {
   winner: Team | null;
@@ -66,10 +72,9 @@ export interface QuestionView {
   text: string | null;
   categoryLabel: string;
   stage: QuestionStage;
-  /** Shown only to presenter while live, and to everyone once resolved (never leaks to stealing team!). */
+  /** Shown only to presenter while live, and to everyone once resolved (never leaks to the other team!). */
   wrongGuesses: WrongGuess[];
   answeringTeam: Team | null;
-  /** Set in `answer` stage, and in `steal` once a teammate claims the steal (or auto-set if 1 player). */
   answeringPlayerId: string | null;
   answeringName: string | null;
   /** Server clock (ms). */
@@ -80,6 +85,11 @@ export interface QuestionView {
   answer: string | null;
   hint: string | null;
   result: QuestionResult | null;
+  chance: BuzzChance;
+  /** The only team that may buzz now (`second` chance), otherwise null. */
+  buzzTeam: Team | null;
+  /** The player who just missed waits until `at` (server clock) so others get a go at the buzzer. */
+  retry: { playerId: string; at: number } | null;
   /** Players resting on initial buzz for this question because they buzzed last question (when team has 2+ online). */
   cooldownPlayerIds: string[];
   /** Two-team consent votes to swap the current question in auto mode. */
@@ -108,6 +118,10 @@ export interface GameView {
   winner: Team | null;
   winningPath: string[] | null;
   roundStats: { green: OnlineTeamStats; orange: OnlineTeamStats };
+  /** Presenter only: the last step they can take back. */
+  undo: { id: number; label: string } | null;
+  /** How many steps were taken back this round, so every device can announce it. */
+  undoCount: number;
 }
 
 export interface MeView {

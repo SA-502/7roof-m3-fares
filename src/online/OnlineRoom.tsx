@@ -15,6 +15,7 @@ import {
   Edit3,
   Eye,
   Home,
+  LockOpen,
   LogOut,
   Map as MapIcon,
   Mic,
@@ -26,15 +27,14 @@ import {
   Share2,
   Shuffle,
   SkipForward,
-  Timer,
   Trophy,
   Tv,
+  Undo2,
   Volume2,
   VolumeX,
   Wifi,
   WifiOff,
   X,
-  Zap,
 } from 'lucide-react';
 import { HexBoard } from '../components/HexBoard';
 import { REAL_CATEGORY_META } from '../data/questionsBank';
@@ -42,6 +42,7 @@ import { ALL_REAL_CATEGORIES, GLOBAL_CATEGORIES, type RealCategory, type Team } 
 import { soundEngine } from '../utils/soundEngine';
 import {
   ANSWER_SECONDS,
+  type BuzzChance,
   type PlayerView,
   type QuestionStage as QuestionStageName,
   type RoomView,
@@ -181,8 +182,11 @@ export default function OnlineRoom({ code, display }: { code: string; display: b
       )}
 
       {toast && (
-        <div className="fixed bottom-5 inset-x-0 z-[60] flex justify-center px-4 pointer-events-none">
-          <div className="rounded-xl bg-rose-600 text-white px-4 py-2.5 text-sm font-bold shadow-2xl">
+        <div className="fixed top-24 inset-x-0 z-[60] flex justify-center px-4 pointer-events-none">
+          <div
+            role="status"
+            className={`rounded-xl ${toast.startsWith('↩️') ? 'bg-sky-600' : 'bg-rose-600'} text-white px-4 py-2.5 text-sm font-bold shadow-2xl`}
+          >
             {toast}
           </div>
         </div>
@@ -558,17 +562,12 @@ function RulesOverlay({
               : 'من يضغط الجرس يجيب بصوته، والمقدّم يحكم صح أو خطأ.'}
           </li>
           <li>
-            {presenterReads ? (
-              <>
-                إذا أخطأ المجيب الأول، يسمع الفريق الآخر <b>السؤال كاملاً من جديد</b>، ثم يبدأ وقت
-                السرقة (نصف الوقت). يعني الاستعجال له ثمن!
-              </>
-            ) : (
-              <>
-                إذا أخطأ المجيب الأول، تنتقل <b>فرصة سرقة بنصف الوقت</b> للفريق الآخر دون كشف
-                المحاولة الخاطئة إلا بعد انتهاء السؤال.
-              </>
-            )}
+            <b>إذا أخطأ أو خلص وقته</b>، ينفتح الجرس للفريق الآخر إذا يبون يجاوبون
+            {presenterReads ? '، ويعيد لهم المقدّم السؤال كاملاً' : ''}.
+          </li>
+          <li>
+            <b>وإذا ما جاوبوا</b>، يصير الوقت مفتوحاً للكل: أول واحد يضغط يجاوب، من أي فريق
+            {judging === 'host' ? '، حتى تطلع الإجابة أو يتخطى المقدّم' : ''}.
           </li>
           <li>
             الفريق الذي <b>لم يكسب الحرف</b> يختار الحرف التالي، وإذا ضاع السؤال بلا فائز يتغير حرف
@@ -1348,6 +1347,9 @@ function GameScreen({
         </div>
 
         <div className="w-full max-w-2xl flex items-center justify-between gap-2 flex-wrap">
+          {!q && !display && (g.phase !== 'over' || inspectBoardOnOver) && (
+            <UndoButton state={state} actions={actions} />
+          )}
           <ScoreList state={state} />
           {g.phase === 'over' && inspectBoardOnOver && (
             <button
@@ -1451,7 +1453,6 @@ function QuestionStage({
   const oral = isOral(state);
   const presenterOffline =
     oral && q.stage !== 'resolved' && !state.players.some((p) => p.isOwner && p.online);
-  const stealClockWaiting = q.stage === 'steal' && q.deadline === null;
 
   // The presenter is looking at the text while reading, so a buzz also has to be felt (Android only).
   useEffect(() => {
@@ -1469,24 +1470,27 @@ function QuestionStage({
     !!me &&
     !!myTeam &&
     q.stage === 'buzz' &&
+    q.chance === 'first' &&
     q.cooldownPlayerIds.includes(me.id) &&
     myTeamOnlineCount >= 2;
 
-  const canBuzz = !display && !!me && !presenter && !!myTeam && q.stage === 'buzz' && !onCooldown;
-  const iAmAnswering = !!me && q.stage === 'answer' && q.answeringPlayerId === me.id;
-  const iAmStealing =
-    !!me &&
-    q.stage === 'steal' &&
-    myTeam === q.answeringTeam &&
-    q.answeringPlayerId === me.id;
-  const canClaimSteal =
-    auto &&
+  const otherTeamsChance = q.buzzTeam !== null && q.buzzTeam !== myTeam;
+  const { msLeft: retryMsLeft, seconds: retryInSec } = usePreciseTimer(
+    q.stage === 'buzz' && !!me && q.retry?.playerId === me.id ? q.retry.at : null,
+    clockOffset
+  );
+  const retryLocked = retryMsLeft > 0;
+
+  const canBuzz =
     !display &&
     !!me &&
     !presenter &&
-    q.stage === 'steal' &&
-    myTeam === q.answeringTeam &&
-    q.answeringPlayerId === null;
+    !!myTeam &&
+    q.stage === 'buzz' &&
+    !onCooldown &&
+    !otherTeamsChance &&
+    !retryLocked;
+  const iAmAnswering = !!me && q.stage === 'answer' && q.answeringPlayerId === me.id;
 
   // Spacebar shortcut on desktop to buzz when eligible
   useEffect(() => {
@@ -1505,10 +1509,8 @@ function QuestionStage({
 
   const maxTimerSec =
     q.stage === 'buzz'
-      ? 25
-      : q.stage === 'steal'
-        ? Math.max(7, Math.ceil(state.settings.answerSeconds / 2))
-        : state.settings.answerSeconds;
+      ? { first: 25, second: 10, open: 30 }[q.chance]
+      : state.settings.answerSeconds;
 
   const myTeamVotedSwap = myTeam ? q.swapVotes[myTeam] : false;
   const otherTeamVotedSwap = myTeam
@@ -1609,9 +1611,9 @@ function QuestionStage({
             q.stage !== 'resolved' && (
               <ListenCard
                 stage={q.stage}
-                stealClockWaiting={stealClockWaiting}
-                stealTeamName={q.answeringTeam ? teamLabel(q.answeringTeam) : ''}
-                myTurn={q.stage === 'steal' ? myTeam === q.answeringTeam : iAmAnswering}
+                chance={q.chance}
+                chanceTeamName={q.buzzTeam ? teamLabel(q.buzzTeam) : ''}
+                myTurn={q.stage === 'answer' ? iAmAnswering : !!myTeam && q.buzzTeam === myTeam}
                 presenterOffline={presenterOffline}
                 display={display}
               />
@@ -1627,17 +1629,21 @@ function QuestionStage({
                   : 'bg-orange-500/12 border-orange-400/50 text-orange-200'
               }`}
             >
-              🔔 ضغط الجرس أولاً: <b>{q.answeringName}</b> ({teamLabel(q.answeringTeam)})
+              🔔 ضغط الجرس: <b>{q.answeringName}</b> ({teamLabel(q.answeringTeam)})
             </div>
           )}
 
-          {q.stage === 'steal' && q.answeringTeam && (
-            <div className="rounded-2xl border border-amber-400/50 bg-amber-500/12 px-4 py-3 text-center text-sm sm:text-base font-bold text-amber-200">
-              ⚡ فرصة سرقة لصالح <b>{teamLabel(q.answeringTeam)}</b>!
-              {q.answeringName && (
-                <span className="block text-xs text-amber-300 mt-0.5">
-                  يجاوب الآن: {q.answeringName}
-                </span>
+          {q.stage === 'buzz' && q.chance !== 'first' && (
+            <div
+              id="chance-banner"
+              className="rounded-2xl border border-amber-400/50 bg-amber-500/12 px-4 py-3 text-center text-sm sm:text-base font-bold text-amber-200"
+            >
+              {q.chance === 'second' && q.buzzTeam ? (
+                <>
+                  🔔 الفرصة الحين لـ <b>{teamLabel(q.buzzTeam)}</b>
+                </>
+              ) : (
+                <>🔓 الوقت مفتوح للكل! أول واحد يضغط يجاوب</>
               )}
             </div>
           )}
@@ -1703,8 +1709,9 @@ function QuestionStage({
           {/* 1. Presenter Clean Controls (No duplicate buttons!) */}
           {presenter && q.stage !== 'resolved' && (
             <div className="studio-card rounded-2xl border border-amber-500/35 p-3.5 space-y-2.5">
-              <div className="text-xs font-bold text-amber-200 text-center">
-                🎤 لوحة حكم المقدّم
+              <div className="flex items-center justify-between gap-2 min-h-8">
+                <span className="text-xs font-bold text-amber-200">🎤 لوحة حكم المقدّم</span>
+                <UndoButton state={state} actions={actions} compact />
               </div>
 
               {q.stage === 'ready' && (
@@ -1722,24 +1729,24 @@ function QuestionStage({
                 </button>
               )}
 
-              {stealClockWaiting && q.answeringTeam && (
+              {q.stage === 'buzz' && q.chance === 'second' && q.buzzTeam && (
                 <button
-                  id="presenter-steal-clock-btn"
+                  id="presenter-open-all-btn"
                   type="button"
-                  onClick={() => actions.startStealClock()}
+                  onClick={() => actions.openToAll()}
                   className="w-full rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-[0.98] py-3.5 px-3 font-display font-black text-[#0B1221] cursor-pointer transition-transform"
                 >
                   <span className="flex items-center justify-center gap-2 text-lg">
-                    <Timer className="w-5 h-5" />
-                    <span>خلصت القراءة، ابدأ الوقت ({maxTimerSec}ث)</span>
+                    <LockOpen className="w-5 h-5" />
+                    <span>افتح الوقت للكل الحين</span>
                   </span>
                   <span className="block text-xs font-bold mt-0.5">
-                    اقرأ السؤال كامل لـ {teamLabel(q.answeringTeam)} أول
+                    إذا {teamLabel(q.buzzTeam)} ما يبون يجاوبون
                   </span>
                 </button>
               )}
 
-              {q.stage === 'ready' ? null : q.stage === 'answer' || q.stage === 'steal' ? (
+              {q.stage === 'ready' ? null : q.stage === 'answer' ? (
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
@@ -1755,7 +1762,7 @@ function QuestionStage({
                     className="rounded-xl bg-rose-600 hover:bg-rose-500 py-3.5 font-display font-black text-base text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <X className="w-5 h-5" />
-                    <span>{q.stage === 'answer' ? 'خطأ (فرصة سرقة)' : 'خطأ'}</span>
+                    <span>خطأ</span>
                   </button>
                 </div>
               ) : (
@@ -1802,6 +1809,8 @@ function QuestionStage({
             </div>
           )}
 
+          {q.stage === 'resolved' && <UndoButton state={state} actions={actions} />}
+
           {/* 2. Reading Lock / Buzzer / 1-Question Cooldown */}
           {!display && !presenter && !!myTeam && q.stage === 'ready' && (
             <div className="w-full rounded-2xl bg-[#13203B] border border-slate-700 py-6 px-4 text-center select-none font-display font-black text-xl text-slate-300">
@@ -1828,6 +1837,17 @@ function QuestionStage({
                   <p className="text-xs text-slate-400">
                     ضغطت الجرس في السؤال السابق لفريقك؛ يعود الجرس لك في السؤال القادم.
                   </p>
+                </div>
+              ) : myTeam && otherTeamsChance ? (
+                <div className="w-full rounded-2xl bg-[#13203B] border border-slate-700 py-5 px-4 text-center space-y-1 select-none">
+                  <div className="font-display font-black text-lg text-slate-200">
+                    🔒 الفرصة للفريق الثاني
+                  </div>
+                  <p className="text-xs text-slate-400">بعدها ينفتح الوقت للكل، خلك جاهز.</p>
+                </div>
+              ) : retryLocked ? (
+                <div className="w-full rounded-2xl bg-[#13203B] border border-slate-700 py-6 px-4 text-center select-none font-display font-black text-lg text-slate-300 tabular-nums">
+                  توّك جاوبت، يرجع لك الجرس بعد {retryInSec}
                 </div>
               ) : canBuzz ? (
                 <button
@@ -1858,42 +1878,26 @@ function QuestionStage({
             </div>
           )}
 
-          {/* 4. Steal Claim Button (when 2+ teammates on stealing team) */}
-          {canClaimSteal && (
-            <button
-              id="claim-steal-btn"
-              type="button"
-              onClick={() => actions.claimSteal()}
-              className="w-full rounded-2xl bg-amber-500 hover:bg-amber-400 active:scale-[0.98] py-5 font-display font-black text-2xl text-[#0B1221] flex items-center justify-center gap-2.5 shadow-xl cursor-pointer"
-            >
-              <Zap className="w-7 h-7 fill-current" />
-              <span>أجاوب عن فريقي!</span>
-            </button>
-          )}
-
-          {/* 5. Typed Answer Box (Auto Mode) */}
-          {auto && (iAmAnswering || iAmStealing) && (
+          {/* 4. Typed Answer Box (Auto Mode) */}
+          {auto && iAmAnswering && (
             <AnswerBox
-              key={`${q.cellId}-${q.stage}`}
+              key={`${q.cellId}-${q.chance}`}
               letter={q.letter}
               onSubmit={actions.answer}
-              stealing={q.stage === 'steal'}
             />
           )}
 
           {auto &&
             !iAmAnswering &&
-            !iAmStealing &&
-            !canClaimSteal &&
             !display &&
             !presenter &&
-            (q.stage === 'answer' || q.stage === 'steal') && (
+            q.stage === 'answer' && (
               <p className="text-center text-slate-400 text-sm py-2">
                 ✍️ بانتظار كتابة الإجابة قبل انتهاء الوقت…
               </p>
             )}
 
-          {/* 6. Fair Two-Team Consent Question Swap in Auto Mode */}
+          {/* 5. Fair Two-Team Consent Question Swap in Auto Mode */}
           {auto && !presenter && !display && myTeam && q.canSwap && (
             <button
               type="button"
@@ -1926,16 +1930,16 @@ function QuestionStage({
 /** What players and the TV see instead of the question while the presenter alone has it. */
 function ListenCard({
   stage,
-  stealClockWaiting,
-  stealTeamName,
+  chance,
+  chanceTeamName,
   myTurn,
   presenterOffline,
   display,
 }: {
   stage: Exclude<QuestionStageName, 'resolved'>;
-  stealClockWaiting: boolean;
-  stealTeamName: string;
-  /** This player buzzed, or their team has the steal. */
+  chance: BuzzChance;
+  chanceTeamName: string;
+  /** This player buzzed and is answering, or their team has the second chance. */
   myTurn: boolean;
   presenterOffline: boolean;
   display: boolean;
@@ -1952,18 +1956,23 @@ function ListenCard({
     title = myTurn ? 'جاوب بصوتك الحين!' : 'سكوت، ننتظر الجواب';
     note = myTurn
       ? 'المقدّم ساكت وينتظر جوابك.'
-      : 'إذا أخطأ، ينقرأ السؤال كامل للفريق الثاني.';
-  } else if (stage === 'steal' && stealClockWaiting) {
+      : chance === 'first'
+        ? 'إذا أخطأ، تجي الفرصة للفريق الثاني.'
+        : 'إذا أخطأ، يرجع الوقت مفتوح للكل.';
+  } else if (chance === 'second') {
     title = 'المقدّم يعيد السؤال كامل';
     note = myTurn
-      ? 'اسمعوه زين، ويبدأ وقتكم بعد ما يخلص القراءة.'
-      : `يبدأ وقت ${stealTeamName} بعد ما يخلص القراءة.`;
-  } else if (stage === 'steal') {
-    title = myTurn ? 'جاوبوا بصوتكم الحين!' : `الجواب عند ${stealTeamName}`;
-    note = myTurn ? 'الفرصة لفريقكم قبل ما ينتهي الوقت.' : 'لا تجاوبون عنهم!';
+      ? 'اسمعوه زين، واضغطوا الجرس إذا تبون تجاوبون.'
+      : `الفرصة لـ ${chanceTeamName}، وبعدها ينفتح الوقت للكل.`;
+  } else if (chance === 'open') {
+    title = 'الوقت مفتوح للكل';
+    note = 'خذوا راحتكم. أول واحد يضغط يجاوب، من أي فريق.';
   }
-  const speakNow = myTurn && !stealClockWaiting;
-  const Icon = presenterOffline ? WifiOff : stage === 'ready' || speakNow ? Mic : Ear;
+  const Icon = presenterOffline
+    ? WifiOff
+    : stage === 'ready' || (stage === 'answer' && myTurn)
+      ? Mic
+      : Ear;
 
   return (
     <div
@@ -1984,14 +1993,39 @@ function ListenCard({
   );
 }
 
+/** Presenter only: takes back the last step (verdict, letter, skip…). Renders nothing when there is none. */
+function UndoButton({
+  state,
+  actions,
+  compact = false,
+}: {
+  state: RoomView;
+  actions: Actions;
+  compact?: boolean;
+}) {
+  const step = state.game?.undo;
+  if (!step || !state.me?.isPresenter) return null;
+  return (
+    <button
+      type="button"
+      data-undo
+      onClick={() => actions.undo(step.id)}
+      className={`rounded-xl bg-sky-500/15 border border-sky-400/60 hover:bg-sky-500/25 px-3 font-display font-black text-sky-100 inline-flex items-center justify-center gap-2 cursor-pointer ${
+        compact ? 'min-h-11 text-xs' : 'w-full py-3 text-sm'
+      }`}
+    >
+      <Undo2 className="w-4 h-4" />
+      <span>تراجع عن: {step.label}</span>
+    </button>
+  );
+}
+
 function AnswerBox({
   letter,
   onSubmit,
-  stealing,
 }: {
   letter: string;
   onSubmit: (text: string) => Promise<boolean>;
-  stealing: boolean;
 }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -2007,9 +2041,7 @@ function AnswerBox({
   return (
     <form onSubmit={submit} className="space-y-2.5">
       <p className="text-center text-amber-300 font-display font-black text-base sm:text-lg">
-        {stealing
-          ? `⚡ فرصة السرقة! اكتب إجابة تبدأ بحرف «${letter}»`
-          : `✍️ دورك! اكتب الإجابة بحرف «${letter}»`}
+        {`✍️ دورك! اكتب الإجابة بحرف «${letter}»`}
       </p>
       <div className="flex gap-2">
         <input
@@ -2212,6 +2244,8 @@ function RoundOver({
           <span>مشاهدة مسار الفوز على اللوحة</span>
         </button>
 
+        {!display && <UndoButton state={state} actions={actions} />}
+
         {owner ? (
           <div className="flex flex-col sm:flex-row gap-2.5">
             <button
@@ -2254,6 +2288,7 @@ function useSounds(state: RoomView | null) {
       g.phase,
       q?.id ?? '',
       q?.stage ?? '',
+      q?.chance ?? '',
       q?.answeringTeam ?? '',
       q?.result?.winner ?? '',
     ].join('|');
@@ -2268,9 +2303,9 @@ function useSounds(state: RoomView | null) {
     if (!g) return;
     if (g.phase === 'over') return soundEngine.playVictory();
     if (!q) return;
+    if (q.stage === 'buzz' && q.chance !== 'first') return soundEngine.playNextChance();
     if (q.stage === 'ready' || q.stage === 'buzz') return soundEngine.playHexClick();
     if (q.stage === 'answer' && q.answeringTeam) return soundEngine.playBuzzer(q.answeringTeam);
-    if (q.stage === 'steal') return soundEngine.playSteal();
     if (q.stage === 'resolved') {
       return q.result?.winner ? soundEngine.playCorrect() : soundEngine.playWrong();
     }

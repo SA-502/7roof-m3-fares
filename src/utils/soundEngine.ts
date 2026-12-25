@@ -93,7 +93,7 @@ class SoundEngine {
     this.playTone(185, 0.3, 'sawtooth', 0.11, 0.16, 130);
   }
 
-  public playSteal() {
+  public playNextChance() {
     this.playTone(493.88, 0.11, 'triangle', 0.14, 0);
     this.playTone(659.25, 0.16, 'triangle', 0.14, 0.1);
   }

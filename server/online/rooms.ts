@@ -331,7 +331,7 @@ function rotationPool(room: Room, team: Team): Player[] {
   return online.length > 0 ? online : members;
 }
 
-/** Live rosters passed to game engine for 1-question cooldown & single-player steal auto-claim. */
+/** Live rosters passed to game engine for 1-question cooldown. */
 export function onlineRosters(room: Room): G.OnlineRosters {
   return {
     green: rotationPool(room, 'green'),

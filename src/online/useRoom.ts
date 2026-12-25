@@ -165,6 +165,15 @@ export function useRoom(code: string, display: boolean) {
     }
   }, [activeQuestionId]);
 
+  // Tell everyone when the presenter takes a step back, since the board changes under them
+  const undoCount = state?.game?.undoCount ?? null;
+  const seenUndoCount = useRef(undoCount);
+  useEffect(() => {
+    if (undoCount !== null && seenUndoCount.current !== null && undoCount > seenUndoCount.current)
+      flash('↩️ المقدّم تراجع عن آخر حركة');
+    seenUndoCount.current = undoCount;
+  }, [undoCount, flash]);
+
   const send = useCallback(
     (event: string, payload: Record<string, unknown> = {}) =>
       new Promise<boolean>((resolve) => {
@@ -194,9 +203,9 @@ export function useRoom(code: string, display: boolean) {
       transferOwner: (id: string) => send('owner:transfer', { id }),
       pick: (cellId: string) => send('cell:pick', { cellId }),
       startReading: () => send('q:startReading'),
-      startStealClock: () => send('q:startStealClock'),
+      openToAll: () => send('q:openToAll'),
+      undo: (id: number) => send('q:undo', { id }),
       buzz: () => send('q:buzz'),
-      claimSteal: () => send('q:claimSteal'),
       answer: (text: string) => send('q:answer', { text }),
       judge: (correct: boolean, team?: string) => send('q:judge', { correct, team }),
       swap: () => send('q:swap'),
