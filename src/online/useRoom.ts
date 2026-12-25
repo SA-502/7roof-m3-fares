@@ -159,6 +159,7 @@ export function useRoom(code: string, display: boolean) {
   // Persist every played question ID locally so future rooms avoid repeating it
   const activeQuestionId = state?.game?.question?.id ?? null;
   useEffect(() => {
+    // null while the presenter alone holds the question; it arrives once the question is resolved
     if (activeQuestionId) {
       recordSeenQuestionId(activeQuestionId);
     }
@@ -192,6 +193,8 @@ export function useRoom(code: string, display: boolean) {
       kick: (id: string) => send('player:kick', { id }),
       transferOwner: (id: string) => send('owner:transfer', { id }),
       pick: (cellId: string) => send('cell:pick', { cellId }),
+      startReading: () => send('q:startReading'),
+      startStealClock: () => send('q:startStealClock'),
       buzz: () => send('q:buzz'),
       claimSteal: () => send('q:claimSteal'),
       answer: (text: string) => send('q:answer', { text }),

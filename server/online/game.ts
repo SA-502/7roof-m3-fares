@@ -29,6 +29,11 @@ export function readingTimeMs(text: string): number {
   return Math.min(4_000, Math.max(2_000, 1_000 + text.length * 25));
 }
 
+/** How long a presenter may take to read a question aloud (unhurried Arabic speech plus a margin). */
+export function speakingTimeMs(text: string): number {
+  return Math.min(20_000, 3_000 + text.length * 110);
+}
+
 export function stealSeconds(answerSeconds: number): number {
   return Math.max(7, Math.ceil(answerSeconds / 2));
 }
@@ -64,6 +69,8 @@ interface ActiveQuestion {
 
 export interface Game {
   judging: Judging;
+  /** Only the presenter receives the question text; see RoomSettings.presenterReads. */
+  presenterReads: boolean;
   answerSeconds: number;
   categories: RealCategory[];
   size: BoardSize;
@@ -90,6 +97,7 @@ const other = (t: Team): Team => (t === 'green' ? 'orange' : 'green');
 
 export interface GameOptions {
   judging: Judging;
+  presenterReads?: boolean;
   answerSeconds: number;
   categories: RealCategory[];
   size: BoardSize;
@@ -104,6 +112,7 @@ export function newGame(opts: GameOptions, previous?: Game | null): Game {
   const categories = opts.categories.length > 0 ? [...opts.categories] : [...DEFAULT_CATEGORIES];
   return {
     judging: opts.judging,
+    presenterReads: opts.judging === 'host' && opts.presenterReads === true,
     answerSeconds: opts.answerSeconds,
     categories,
     size: opts.size,
@@ -152,15 +161,17 @@ function setQuestion(
   rosters: OnlineRosters,
   swapped = false
 ) {
-  const buzzOpensAt = now + readingTimeMs(question.question);
+  // When the presenter reads aloud, nothing runs until they say they are starting (startReading).
+  const oral = g.presenterReads;
+  const buzzOpensAt = oral ? now : now + readingTimeMs(question.question);
   g.q = {
     cellId,
     question,
-    stage: 'buzz',
+    stage: oral ? 'ready' : 'buzz',
     answeringTeam: null,
     answeringPlayerId: null,
     answeringName: null,
-    deadline: buzzOpensAt + BUZZ_WINDOW_MS,
+    deadline: oral ? null : buzzOpensAt + BUZZ_WINDOW_MS,
     buzzOpensAt,
     wrongGuesses: [],
     result: null,
@@ -198,9 +209,27 @@ export function pickCell(
   return ok;
 }
 
+/** The presenter starts reading aloud: the buzzer opens for everyone at once, from the first word. */
+export function startReading(g: Game, now: number): Result {
+  const q = g.q;
+  if (!q || q.stage !== 'ready') return { error: 'القراءة بدأت من قبل' };
+  q.stage = 'buzz';
+  q.buzzOpensAt = now;
+  q.deadline = now + speakingTimeMs(q.question.question) + BUZZ_WINDOW_MS;
+  return ok;
+}
+
+/** The presenter finished re-reading the question to the stealing team: their clock starts now. */
+export function startStealClock(g: Game, now: number): Result {
+  const q = g.q;
+  if (!q || q.stage !== 'steal' || q.deadline !== null) return { error: 'الوقت شغّال من قبل' };
+  q.deadline = now + stealSeconds(g.answerSeconds) * 1000;
+  return ok;
+}
+
 /** Presenter in host mode swaps the question immediately before anyone buzzes. */
 export function swapQuestion(g: Game, now: number): Result {
-  if (!g.q || g.q.stage !== 'buzz') return { error: 'ما تقدر تغيّر السؤال الحين' };
+  if (!g.q || (g.q.stage !== 'buzz' && g.q.stage !== 'ready')) return { error: 'ما تقدر تغيّر السؤال الحين' };
   const cell = g.cells.find((c) => c.id === g.q!.cellId)!;
   const question = drawQuestion(g, cell.letter);
   if (!question) return { error: 'ما فيه سؤال بديل' };
@@ -226,6 +255,7 @@ export function voteSwap(g: Game, player: Contestant, now: number): Result {
 }
 
 export function buzz(g: Game, player: Contestant, now: number, rosters?: OnlineRosters): Result {
+  if (g.q?.stage === 'ready') return { error: 'انتظر المقدم يبدأ القراءة' };
   if (!g.q || g.q.stage !== 'buzz') return { error: 'الجرس مقفل' };
   if (player.seat === 'spectator') return { error: 'انضم لفريق عشان تضغط الجرس' };
   if (rosters) g.q.rosters = rosters;
@@ -294,7 +324,8 @@ function miss(g: Game, reason: 'wrong' | 'timeout', now: number, rosters?: Onlin
       q.answeringPlayerId = null;
       q.answeringName = null;
     }
-    q.deadline = now + stealSeconds(g.answerSeconds) * 1000;
+    // The first team may have cut the presenter off, so the stealing team hears the question in full first.
+    q.deadline = g.presenterReads ? null : now + stealSeconds(g.answerSeconds) * 1000;
     return;
   }
   resolve(g, null, null, reason, now);
@@ -355,6 +386,8 @@ export function answer(
 /**
  * Host mode: the presenter judges. `team` lets them award the letter to either team at any point
  * of an open question; without it, the verdict applies to the team currently answering.
+ * A "wrong" verdict naming a team that is no longer answering is refused, so a tap that lands just
+ * after the clock ran out cannot burn the other team's steal.
  */
 export function judge(
   g: Game,
@@ -367,6 +400,7 @@ export function judge(
   if (g.judging !== 'host') return { error: 'الحكم تلقائي في هذا الوضع' };
   const q = g.q;
   if (!q || q.stage === 'resolved') return { error: 'ما فيه سؤال مفتوح' };
+  if (q.stage === 'ready') return { error: 'ابدأ قراءة السؤال أول' };
   if (correct) {
     const winner = team ?? q.answeringTeam;
     if (!winner) return { error: 'اختر الفريق اللي جاوب صح' };
@@ -376,6 +410,7 @@ export function judge(
     return ok;
   }
   if (q.stage !== 'answer' && q.stage !== 'steal') return { error: 'ما أحد يجاوب الحين' };
+  if (team && team !== q.answeringTeam) return { error: 'انتهى وقتهم، الدور على الفريق الثاني' };
   miss(g, 'wrong', now, rosters);
   return ok;
 }
@@ -420,6 +455,7 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
   if (!g) return null;
   const q = g.q;
   const resolved = q?.stage === 'resolved';
+  const hideText = g.presenterReads && !opts.seesAnswer;
   return {
     size: g.size,
     cells: g.cells,
@@ -433,10 +469,10 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
     roundStats: g.roundStats,
     question: q
       ? {
-          id: q.question.id,
+          id: hideText && !resolved ? null : q.question.id,
           cellId: q.cellId,
           letter: q.question.letter,
-          text: q.question.question,
+          text: hideText ? null : q.question.question,
           categoryLabel: q.question.categoryLabel,
           stage: q.stage,
           // Hide wrong guesses until resolved (except presenter) so typos/near-misses never leak to stealing team!
@@ -451,7 +487,7 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
           result: q.result,
           cooldownPlayerIds: q.cooldownPlayerIds,
           swapVotes: q.swapVotes,
-          canSwap: q.stage === 'buzz' && !q.swapped,
+          canSwap: g.judging === 'auto' && q.stage === 'buzz' && !q.swapped,
         }
       : null,
   };

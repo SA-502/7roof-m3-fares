@@ -21,11 +21,15 @@ const ROOM_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_PLAYERS = 30;
 const MAX_ROOMS = 2000;
 const MAX_SEEDED_SEEN = 600;
+/** A presenter whose phone locks mid-round keeps the role this long, so the answers don't pass to a player. */
+export const PRESENTER_GRACE_MS = 45_000;
 
 export interface Player extends G.Contestant {
   token: string;
   /** Number of open sockets for this player (several tabs count once). */
   connected: number;
+  /** When the last socket closed (ms); null while online. */
+  offlineSince: number | null;
 }
 
 export interface Room {
@@ -63,6 +67,7 @@ export function createRoom(): Room | null {
     ownerToken: null,
     settings: {
       judging: 'auto',
+      presenterReads: true,
       boardSize: 5,
       answerSeconds: 15,
       categories: [...DEFAULT_CATEGORIES],
@@ -144,6 +149,7 @@ export function joinRoom(
       seat: smallerTeam(room),
       correct: 0,
       connected: 0,
+      offlineSince: null,
     };
     room.players.set(p.token, p);
   }
@@ -198,6 +204,7 @@ export function updateSettings(
   }
   const next = { ...room.settings, categories: [...room.settings.categories] };
   if (s.judging === 'host' || s.judging === 'auto') next.judging = s.judging as Judging;
+  if (typeof s.presenterReads === 'boolean') next.presenterReads = s.presenterReads;
   if (BOARD_SIZES.includes(Number(s.boardSize) as BoardSize)) {
     next.boardSize = Number(s.boardSize) as BoardSize;
   }
@@ -245,6 +252,7 @@ export function shuffleTeams(room: Room): Result {
 function gameOptions(room: Room): G.GameOptions {
   return {
     judging: room.settings.judging,
+    presenterReads: room.settings.presenterReads,
     answerSeconds: room.settings.answerSeconds,
     categories: room.settings.categories,
     size: room.settings.boardSize,
@@ -280,10 +288,13 @@ export function kick(room: Room, byOwner: Player, id: unknown): Player | { error
   return target;
 }
 
+const questionLive = (room: Room) =>
+  room.game?.phase === 'question' && room.game.q?.stage !== 'resolved';
+
 export function transferOwner(room: Room, id: unknown): Result {
   const target = [...room.players.values()].find((p) => p.id === id);
   if (!target) return { error: 'اللاعب غير موجود' };
-  if (room.game && room.game.phase === 'question') return { error: 'انتظر نهاية السؤال' };
+  if (questionLive(room)) return { error: 'انتظر نهاية السؤال' };
   const old = room.ownerToken ? room.players.get(room.ownerToken) : undefined;
   room.ownerToken = target.token;
   if (old && old.seat === 'spectator' && room.settings.judging === 'host') {
@@ -293,13 +304,22 @@ export function transferOwner(room: Room, id: unknown): Result {
   return ok;
 }
 
-/** When the owner leaves for good, hand the room to someone still online. */
-export function ensureOnlineOwner(room: Room) {
+/**
+ * When the owner leaves for good, hand the room to someone still online. During a round with a
+ * presenter this waits PRESENTER_GRACE_MS, then drops the open question, since nobody else may see it.
+ */
+export function ensureOnlineOwner(room: Room, now = Date.now()) {
   const owner = room.ownerToken ? room.players.get(room.ownerToken) : undefined;
   if (owner && owner.connected > 0) return;
-  if (room.game && room.game.phase === 'question') return;
   const next = [...room.players.values()].find((p) => p.connected > 0);
-  if (next && next !== owner) transferOwner(room, next.id);
+  if (!next) return;
+  const g = room.game;
+  if (g && g.phase !== 'over' && g.judging === 'host' && owner) {
+    if (now - (owner.offlineSince ?? now) < PRESENTER_GRACE_MS) return;
+    if (questionLive(room)) G.skip(g, now);
+  }
+  if (questionLive(room)) return;
+  transferOwner(room, next.id);
 }
 
 /** A team's active players in join order (online ones, or everyone if all are offline), presenter excluded. */

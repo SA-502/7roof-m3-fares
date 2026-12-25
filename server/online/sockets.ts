@@ -41,6 +41,7 @@ export function attachOnlineRooms(io: Server) {
       while (G.tick(g, Date.now(), rosters)) {
         /* keep advancing */
       }
+      R.ensureOnlineOwner(room);
       schedule(room);
       broadcast(room);
     }, Math.max(0, deadline - Date.now()) + 20);
@@ -102,8 +103,17 @@ export function attachOnlineRooms(io: Server) {
       if (data().code) socket.leave(data().code!);
       if (room && player) {
         player.connected = Math.max(0, player.connected - 1);
+        if (player.connected === 0) player.offlineSince = Date.now();
         R.ensureOnlineOwner(room);
         broadcast(room);
+        if (player.connected === 0 && R.isOwner(room, player)) {
+          setTimeout(() => {
+            if (R.getRoom(room.code) !== room) return;
+            R.ensureOnlineOwner(room);
+            schedule(room);
+            broadcast(room);
+          }, R.PRESENTER_GRACE_MS + 50).unref();
+        }
       }
       socket.data = {};
     };
@@ -122,6 +132,7 @@ export function attachOnlineRooms(io: Server) {
         if (!already) {
           leaveCurrent();
           res.player.connected += 1;
+          res.player.offlineSince = null;
           socket.data = { code: room.code, token: res.player.token } satisfies SocketData;
           socket.join(room.code);
         }
@@ -177,6 +188,13 @@ export function attachOnlineRooms(io: Server) {
         return G.pickCell(g, String(p.cellId ?? ''), Date.now(), R.onlineRosters(room));
       })
     );
+    const presenterOnly =
+      (fn: (g: G.Game) => Outcome) =>
+      (g: G.Game, room: R.Room, player: R.Player): Outcome =>
+        R.isPresenter(room, player) ? fn(g) : { error: 'هذا للمقدم فقط' };
+
+    on('q:startReading', withGame(presenterOnly((g) => G.startReading(g, Date.now()))));
+    on('q:startStealClock', withGame(presenterOnly((g) => G.startStealClock(g, Date.now()))));
     on(
       'q:buzz',
       withGame((g, room, player) =>

@@ -13,6 +13,11 @@ export type AnswerSeconds = (typeof ANSWER_SECONDS)[number];
 
 export interface RoomSettings {
   judging: Judging;
+  /**
+   * Host judging only: the question text is sent to the presenter alone, who reads it aloud.
+   * Players and display screens never receive it.
+   */
+  presenterReads: boolean;
   boardSize: BoardSize;
   answerSeconds: AnswerSeconds;
   categories: RealCategory[];
@@ -30,12 +35,15 @@ export interface PlayerView {
 }
 
 /**
+ * ready: (presenter reads) only the presenter has the question; the buzzer is locked until they start reading.
  * buzz: question is up; after reading time, any active player not on 1-question cooldown may buzz.
  * answer: the buzzing player answers (auto: types answer; host: says it out loud, presenter judges).
- * steal: the other team gets one shorter chance to steal the cell.
+ *   When the presenter reads aloud, the buzzer is open from the first word, so a buzz can interrupt them.
+ * steal: the other team gets one shorter chance to steal the cell. When the presenter reads aloud,
+ *   the clock waits (deadline is null) until they have re-read the question in full to that team.
  * resolved: result & wrong guesses are revealed briefly, then the round continues.
  */
-export type QuestionStage = 'buzz' | 'answer' | 'steal' | 'resolved';
+export type QuestionStage = 'ready' | 'buzz' | 'answer' | 'steal' | 'resolved';
 
 export interface QuestionResult {
   winner: Team | null;
@@ -50,10 +58,12 @@ export interface WrongGuess {
 }
 
 export interface QuestionView {
-  id: string;
+  /** null while the question is hidden from this device, since ids can be looked up in the bundled bank. */
+  id: string | null;
   cellId: string;
   letter: string;
-  text: string;
+  /** null on every device except the presenter's when the presenter reads aloud. */
+  text: string | null;
   categoryLabel: string;
   stage: QuestionStage;
   /** Shown only to presenter while live, and to everyone once resolved (never leaks to stealing team!). */

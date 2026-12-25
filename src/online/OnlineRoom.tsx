@@ -11,11 +11,13 @@ import {
   Check,
   Copy,
   Crown,
+  Ear,
   Edit3,
   Eye,
   Home,
   LogOut,
   Map as MapIcon,
+  Mic,
   PauseCircle,
   Play,
   QrCode,
@@ -24,6 +26,7 @@ import {
   Share2,
   Shuffle,
   SkipForward,
+  Timer,
   Trophy,
   Tv,
   Volume2,
@@ -40,6 +43,7 @@ import { soundEngine } from '../utils/soundEngine';
 import {
   ANSWER_SECONDS,
   type PlayerView,
+  type QuestionStage as QuestionStageName,
   type RoomView,
   type Seat,
 } from './protocol';
@@ -59,6 +63,10 @@ const TEAM_BORDER: Record<Team, string> = {
   green: 'border-emerald-500/55',
   orange: 'border-orange-500/55',
 };
+
+/** The presenter alone has the question and reads it aloud. */
+const isOral = (state: RoomView) =>
+  state.settings.judging === 'host' && state.settings.presenterReads;
 
 function roomUrl(code: string) {
   return `${window.location.origin}/r/${code}`;
@@ -162,12 +170,13 @@ export default function OnlineRoom({ code, display }: { code: string; display: b
       {showRules && (
         <RulesOverlay
           judging={state?.settings.judging ?? 'auto'}
+          presenterReads={!!state && isOral(state)}
           greenName={state?.settings.greenName ?? 'الفريق الأخضر'}
           orangeName={state?.settings.orangeName ?? 'الفريق البرتقالي'}
           onClose={() => setShowRules(false)}
         />
       )}
-      {display && state?.game && state.game.phase !== 'over' && (
+      {display && state?.game?.phase === 'pick' && (
         <DisplayJoinBadge code={code} />
       )}
 
@@ -484,11 +493,13 @@ function QrModal({ code, onClose }: { code: string; onClose: () => void }) {
 
 function RulesOverlay({
   judging,
+  presenterReads,
   greenName,
   orangeName,
   onClose,
 }: {
   judging: RoomView['settings']['judging'];
+  presenterReads: boolean;
   greenName: string;
   orangeName: string;
   onClose: () => void;
@@ -520,10 +531,22 @@ function RulesOverlay({
             السفلي، و<b className="text-orange-400">{orangeName} (↔)</b> من الحد الأيمن إلى الأيسر.
           </li>
           <li>
-            يتناوب لاعبو الفريق على اختيار الحرف، ويظهر سؤال تبدأ إجابته بنفس الحرف.
+            يتناوب لاعبو الفريق على اختيار الحرف،{' '}
+            {presenterReads
+              ? 'ويظهر السؤال للمقدّم وحده ويقرؤه عليكم بصوته. الإجابة تبدأ بنفس الحرف.'
+              : 'ويظهر سؤال تبدأ إجابته بنفس الحرف.'}
           </li>
           <li>
-            يُقفل الجرس لثوانٍ قصيرة لقراءة السؤال بعدل، ثم يفتح <b>لكل أعضاء الفريقين</b>.
+            {presenterReads ? (
+              <>
+                يفتح الجرس <b>لكل أعضاء الفريقين</b> مع أول كلمة يقرؤها المقدّم. تقدر تقاطعه، وإذا
+                ضغطت يسكت وينتظر جوابك.
+              </>
+            ) : (
+              <>
+                يُقفل الجرس لثوانٍ قصيرة لقراءة السؤال بعدل، ثم يفتح <b>لكل أعضاء الفريقين</b>.
+              </>
+            )}
           </li>
           <li>
             <b>تهدئة عادلة:</b> من يضغط الجرس لفريقه يأخذ استراحة في السؤال التالي فقط (إن كان معه
@@ -535,8 +558,17 @@ function RulesOverlay({
               : 'من يضغط الجرس يجيب بصوته، والمقدّم يحكم صح أو خطأ.'}
           </li>
           <li>
-            إذا أخطأ المجيب الأول، تنتقل <b>فرصة سرقة بنصف الوقت</b> للفريق الآخر دون كشف المحاولة
-            الخاطئة إلا بعد انتهاء السؤال.
+            {presenterReads ? (
+              <>
+                إذا أخطأ المجيب الأول، يسمع الفريق الآخر <b>السؤال كاملاً من جديد</b>، ثم يبدأ وقت
+                السرقة (نصف الوقت). يعني الاستعجال له ثمن!
+              </>
+            ) : (
+              <>
+                إذا أخطأ المجيب الأول، تنتقل <b>فرصة سرقة بنصف الوقت</b> للفريق الآخر دون كشف
+                المحاولة الخاطئة إلا بعد انتهاء السؤال.
+              </>
+            )}
           </li>
           <li>
             الفريق الذي <b>لم يكسب الحرف</b> يختار الحرف التالي، وإذا ضاع السؤال بلا فائز يتغير حرف
@@ -608,8 +640,10 @@ function Lobby({
       {host && (
         <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200 flex items-center justify-between gap-2 flex-wrap">
           <span>
-            🎤 <b>{presenter ? presenter.name : 'صاحب الغرفة'}</b> هو المقدّم المحايد (يرى الإجابة
-            ويحكم شفهياً).
+            🎤 <b>{presenter ? presenter.name : 'صاحب الغرفة'}</b> هو المقدّم المحايد.{' '}
+            {isOral(state)
+              ? 'السؤال يظهر له وحده ويقرؤه عليكم، فاسمعوه زين!'
+              : 'يرى الإجابة ويحكم شفهياً.'}
           </span>
         </div>
       )}
@@ -1033,6 +1067,43 @@ function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }
         </button>
       </div>
 
+      {/* Who sees the question (presenter mode only) */}
+      {s.judging === 'host' && (
+        <div className="space-y-1.5">
+          <div className="text-xs font-bold text-slate-400">مين يشوف السؤال؟</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              id="setting-presenter-reads"
+              type="button"
+              aria-pressed={s.presenterReads}
+              className={pill(s.presenterReads) + ' text-start p-3'}
+              onClick={() => actions.updateSettings({ presenterReads: true })}
+            >
+              <div className="font-display font-extrabold text-sm text-white">
+                🤫 المقدّم فقط، ويقرؤه لهم
+              </div>
+              <div className="text-xs font-normal text-slate-400 mt-0.5">
+                ما يظهر السؤال عند أحد غيرك. اللي يضغط الجرس تسكت وتنتظر جوابه.
+              </div>
+            </button>
+            <button
+              id="setting-everyone-reads"
+              type="button"
+              aria-pressed={!s.presenterReads}
+              className={pill(!s.presenterReads) + ' text-start p-3'}
+              onClick={() => actions.updateSettings({ presenterReads: false })}
+            >
+              <div className="font-display font-extrabold text-sm text-white">
+                👀 الكل يقرأ السؤال
+              </div>
+              <div className="text-xs font-normal text-slate-400 mt-0.5">
+                يظهر السؤال على جوالات اللاعبين وشاشة العرض.
+              </div>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Board Size & Answer Seconds */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div className="space-y-1.5">
@@ -1127,7 +1198,7 @@ function GuestSettingsSummary({ state }: { state: RoomView }) {
   return (
     <div className="studio-card rounded-2xl p-3.5 text-xs text-slate-300 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
       <span>
-        الحكم: <b className="text-white">{s.judging === 'auto' ? 'تلقائي' : 'مع مقدّم'}</b>
+        الحكم: <b className="text-white">{s.judging === 'auto' ? 'تلقائي' : isOral(state) ? 'المقدّم يقرأ السؤال' : 'مع مقدّم'}</b>
       </span>
       <span className="text-slate-600">·</span>
       <span>
@@ -1175,7 +1246,7 @@ function GameScreen({
   // Reset mobile peek whenever question closes or changes
   useEffect(() => {
     setPeekBoardOnMobile(false);
-  }, [q?.id, g.phase]);
+  }, [q?.cellId, g.phase]);
 
   useEffect(() => {
     if (g.phase !== 'over') setInspectBoardOnOver(false);
@@ -1377,6 +1448,15 @@ function QuestionStage({
   }, [reading, q.stage]);
 
   const presenter = !!me?.isPresenter;
+  const oral = isOral(state);
+  const presenterOffline =
+    oral && q.stage !== 'resolved' && !state.players.some((p) => p.isOwner && p.online);
+  const stealClockWaiting = q.stage === 'steal' && q.deadline === null;
+
+  // The presenter is looking at the text while reading, so a buzz also has to be felt (Android only).
+  useEffect(() => {
+    if (presenter && oral && q.stage === 'answer') navigator.vibrate?.([180, 70, 180]);
+  }, [presenter, oral, q.stage]);
   const mySeat: Seat | null = me?.seat ?? null;
   const myTeam: Team | null = mySeat === 'green' || mySeat === 'orange' ? mySeat : null;
   const auto = state.settings.judging === 'auto';
@@ -1501,18 +1581,45 @@ function QuestionStage({
 
         {/* Center Question Card & Status */}
         <div className="my-auto space-y-4">
-          <div className="studio-card rounded-3xl p-5 sm:p-6">
-            <p
-              className={`font-display font-extrabold text-white leading-relaxed text-center [text-wrap:balance] ${
-                display ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'
-              }`}
+          {/* Presenter who is reading aloud: stop now, someone buzzed */}
+          {presenter && oral && q.stage === 'answer' && q.answeringTeam && (
+            <div
+              id="presenter-hush"
+              role="alert"
+              className={`animate-modal-enter rounded-3xl px-4 py-5 text-center text-white ${TEAM_BG[q.answeringTeam]}`}
             >
-              {q.text}
-            </p>
-          </div>
+              <div className="font-display font-black text-3xl">🤫 اسكت!</div>
+              <div className="font-display font-bold text-lg mt-1">
+                انتظر جواب {q.answeringName} ({teamLabel(q.answeringTeam)})
+              </div>
+            </div>
+          )}
+
+          {q.text !== null ? (
+            <div className="studio-card rounded-3xl p-5 sm:p-6">
+              <p
+                className={`font-display font-extrabold text-white leading-relaxed text-center [text-wrap:balance] ${
+                  display ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'
+                }`}
+              >
+                {q.text}
+              </p>
+            </div>
+          ) : (
+            q.stage !== 'resolved' && (
+              <ListenCard
+                stage={q.stage}
+                stealClockWaiting={stealClockWaiting}
+                stealTeamName={q.answeringTeam ? teamLabel(q.answeringTeam) : ''}
+                myTurn={q.stage === 'steal' ? myTeam === q.answeringTeam : iAmAnswering}
+                presenterOffline={presenterOffline}
+                display={display}
+              />
+            )
+          )}
 
           {/* Stage Status Banner */}
-          {q.stage === 'answer' && q.answeringTeam && (
+          {!(presenter && oral) && q.stage === 'answer' && q.answeringTeam && (
             <div
               className={`rounded-2xl border px-4 py-3 text-center text-sm sm:text-base font-bold ${
                 q.answeringTeam === 'green'
@@ -1600,11 +1707,43 @@ function QuestionStage({
                 🎤 لوحة حكم المقدّم
               </div>
 
-              {q.stage === 'answer' || q.stage === 'steal' ? (
+              {q.stage === 'ready' && (
+                <button
+                  id="presenter-start-reading-btn"
+                  type="button"
+                  onClick={() => actions.startReading()}
+                  className="w-full rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-[0.98] py-4 font-display font-black text-[#0B1221] cursor-pointer transition-transform"
+                >
+                  <span className="flex items-center justify-center gap-2 text-xl">
+                    <Mic className="w-6 h-6" />
+                    <span>ابدأ القراءة</span>
+                  </span>
+                  <span className="block text-xs font-bold mt-0.5">يفتح الجرس للفريقين معاً</span>
+                </button>
+              )}
+
+              {stealClockWaiting && q.answeringTeam && (
+                <button
+                  id="presenter-steal-clock-btn"
+                  type="button"
+                  onClick={() => actions.startStealClock()}
+                  className="w-full rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-[0.98] py-3.5 px-3 font-display font-black text-[#0B1221] cursor-pointer transition-transform"
+                >
+                  <span className="flex items-center justify-center gap-2 text-lg">
+                    <Timer className="w-5 h-5" />
+                    <span>خلصت القراءة، ابدأ الوقت ({maxTimerSec}ث)</span>
+                  </span>
+                  <span className="block text-xs font-bold mt-0.5">
+                    اقرأ السؤال كامل لـ {teamLabel(q.answeringTeam)} أول
+                  </span>
+                </button>
+              )}
+
+              {q.stage === 'ready' ? null : q.stage === 'answer' || q.stage === 'steal' ? (
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
-                    onClick={() => actions.judge(true)}
+                    onClick={() => actions.judge(true, q.answeringTeam ?? undefined)}
                     className="rounded-xl bg-emerald-600 hover:bg-emerald-500 py-3.5 font-display font-black text-base text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <Check className="w-5 h-5" />
@@ -1612,7 +1751,7 @@ function QuestionStage({
                   </button>
                   <button
                     type="button"
-                    onClick={() => actions.judge(false)}
+                    onClick={() => actions.judge(false, q.answeringTeam ?? undefined)}
                     className="rounded-xl bg-rose-600 hover:bg-rose-500 py-3.5 font-display font-black text-base text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <X className="w-5 h-5" />
@@ -1641,7 +1780,7 @@ function QuestionStage({
               )}
 
               <div className="flex gap-2">
-                {q.stage === 'buzz' && (
+                {(q.stage === 'buzz' || q.stage === 'ready') && (
                   <button
                     type="button"
                     onClick={() => actions.swap()}
@@ -1664,6 +1803,11 @@ function QuestionStage({
           )}
 
           {/* 2. Reading Lock / Buzzer / 1-Question Cooldown */}
+          {!display && !presenter && !!myTeam && q.stage === 'ready' && (
+            <div className="w-full rounded-2xl bg-[#13203B] border border-slate-700 py-6 px-4 text-center select-none font-display font-black text-xl text-slate-300">
+              🔒 الجرس مقفل حتى يبدأ المقدّم
+            </div>
+          )}
           {!display && !presenter && q.stage === 'buzz' && (
             <>
               {reading ? (
@@ -1776,6 +1920,67 @@ function QuestionStage({
         </div>
       </div>
     </section>
+  );
+}
+
+/** What players and the TV see instead of the question while the presenter alone has it. */
+function ListenCard({
+  stage,
+  stealClockWaiting,
+  stealTeamName,
+  myTurn,
+  presenterOffline,
+  display,
+}: {
+  stage: Exclude<QuestionStageName, 'resolved'>;
+  stealClockWaiting: boolean;
+  stealTeamName: string;
+  /** This player buzzed, or their team has the steal. */
+  myTurn: boolean;
+  presenterOffline: boolean;
+  display: boolean;
+}) {
+  let title = 'اسمعوا المقدّم زين';
+  let note = 'عرفت الجواب؟ اضغط الجرس حتى لو ما كمّل السؤال.';
+  if (presenterOffline) {
+    title = 'انقطع اتصال المقدّم';
+    note = 'ننتظره يرجع. إذا طوّل، تنتقل الإدارة للاعب ثاني.';
+  } else if (stage === 'ready') {
+    title = 'المقدّم يجهّز السؤال';
+    note = 'السؤال يظهر عنده بس، وبيقرؤه عليكم الحين.';
+  } else if (stage === 'answer') {
+    title = myTurn ? 'جاوب بصوتك الحين!' : 'سكوت، ننتظر الجواب';
+    note = myTurn
+      ? 'المقدّم ساكت وينتظر جوابك.'
+      : 'إذا أخطأ، ينقرأ السؤال كامل للفريق الثاني.';
+  } else if (stage === 'steal' && stealClockWaiting) {
+    title = 'المقدّم يعيد السؤال كامل';
+    note = myTurn
+      ? 'اسمعوه زين، ويبدأ وقتكم بعد ما يخلص القراءة.'
+      : `يبدأ وقت ${stealTeamName} بعد ما يخلص القراءة.`;
+  } else if (stage === 'steal') {
+    title = myTurn ? 'جاوبوا بصوتكم الحين!' : `الجواب عند ${stealTeamName}`;
+    note = myTurn ? 'الفرصة لفريقكم قبل ما ينتهي الوقت.' : 'لا تجاوبون عنهم!';
+  }
+  const speakNow = myTurn && !stealClockWaiting;
+  const Icon = presenterOffline ? WifiOff : stage === 'ready' || speakNow ? Mic : Ear;
+
+  return (
+    <div
+      id="listen-card"
+      role="status"
+      className="studio-card rounded-3xl p-6 sm:p-8 text-center flex flex-col items-center gap-3"
+    >
+      <div className="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-400/50 text-amber-300 flex items-center justify-center">
+        <Icon className="w-8 h-8" />
+      </div>
+      <p
+        className={`font-display font-black text-white ${display ? 'text-3xl sm:text-4xl' : 'text-2xl'}`}
+      >
+        {title}
+      </p>
+      <p className={`text-slate-300 ${display ? 'text-xl' : 'text-sm sm:text-base'}`}>{note}</p>
+    </div>
   );
 }
 
@@ -2063,7 +2268,7 @@ function useSounds(state: RoomView | null) {
     if (!g) return;
     if (g.phase === 'over') return soundEngine.playVictory();
     if (!q) return;
-    if (q.stage === 'buzz') return soundEngine.playHexClick();
+    if (q.stage === 'ready' || q.stage === 'buzz') return soundEngine.playHexClick();
     if (q.stage === 'answer' && q.answeringTeam) return soundEngine.playBuzzer(q.answeringTeam);
     if (q.stage === 'steal') return soundEngine.playSteal();
     if (q.stage === 'resolved') {

@@ -228,3 +228,94 @@ test('rooms: custom team names, multi-category settings, mid-round seat lock, pr
   assert.deepEqual(R.startGame(room), { ok: true });
   R.rooms.delete(room.code);
 });
+
+const oralOpts = (): G.GameOptions => ({ ...opts('host'), presenterReads: true });
+
+test('presenter reads: the question text and id never reach players or displays', () => {
+  const g = G.newGame(oralOpts());
+  const fares = player('fares', 'green');
+  const saad = player('saad', 'orange');
+  const rosters: G.OnlineRosters = { green: [fares], orange: [saad] };
+  const { question: text } = (G.pickCell(g, firstNeutral(g), 0, rosters), g.q!.question);
+
+  const check = (stage: string) => {
+    assert.equal(g.q!.stage, stage);
+    const seen = G.viewOf(g, { seesAnswer: false })!.question!;
+    assert.equal(seen.text, null);
+    assert.ok(!JSON.stringify(seen).includes(text), `text leaked in ${stage}`);
+    if (stage !== 'resolved') {
+      assert.equal(seen.id, null);
+      assert.equal(seen.answer, null);
+      assert.equal(seen.hint, null);
+    }
+    assert.equal(G.viewOf(g, { seesAnswer: true })!.question!.text, text);
+  };
+
+  check('ready');
+  G.startReading(g, 1_000);
+  check('buzz');
+  G.buzz(g, fares, 1_500, rosters);
+  check('answer');
+  G.judge(g, false, fares, 2_000, 'green', rosters);
+  check('steal');
+  G.judge(g, true, null, 3_000, 'orange', rosters);
+  check('resolved');
+});
+
+test('presenter reads: buzzer opens on the first word, and the steal clock waits for a full re-read', () => {
+  const g = G.newGame(oralOpts());
+  const fares = player('fares', 'green');
+  const saad = player('saad', 'orange');
+  const rosters: G.OnlineRosters = { green: [fares], orange: [saad] };
+  G.pickCell(g, firstNeutral(g), 0, rosters);
+
+  assert.ok('error' in G.buzz(g, fares, 500, rosters), 'locked until the presenter starts');
+  assert.ok('error' in G.judge(g, true, null, 500, 'green', rosters));
+  assert.equal(G.tick(g, 10 * 60_000), false, 'no clock runs while the presenter prepares');
+  assert.deepEqual(G.swapQuestion(g, 600), { ok: true });
+  assert.equal(g.q!.stage, 'ready', 'a swapped question is prepared again');
+
+  assert.deepEqual(G.startReading(g, 1_000), { ok: true });
+  assert.ok('error' in G.startReading(g, 1_100), 'double tap is harmless');
+  assert.ok(g.q!.deadline! > 1_000 + G.BUZZ_WINDOW_MS, 'reading time is added to the window');
+  assert.deepEqual(G.buzz(g, fares, 1_050, rosters), { ok: true }, 'may interrupt the reading');
+
+  // Fares runs out of time just before the presenter taps "wrong": Orange must keep its steal
+  G.tick(g, 1_050 + 15_000, rosters);
+  assert.equal(g.q!.stage, 'steal');
+  assert.ok('error' in G.judge(g, false, fares, 16_100, 'green', rosters));
+  assert.equal(g.q!.stage, 'steal');
+
+  assert.equal(g.q!.deadline, null);
+  assert.equal(G.tick(g, 10 * 60_000), false, 'the steal clock waits for the presenter');
+  assert.deepEqual(G.startStealClock(g, 30_000), { ok: true });
+  assert.equal(g.q!.deadline, 38_000);
+  assert.ok('error' in G.startStealClock(g, 31_000), 'the clock cannot be restarted');
+});
+
+test('presenter keeps the role through a short disconnect, then the open question is dropped', () => {
+  const room = R.createRoom()!;
+  const join = (name: string) => {
+    const p = (R.joinRoom(room, null, name) as { player: R.Player }).player;
+    p.connected = 1;
+    return p;
+  };
+  const host = join('المقدم');
+  const others = [join('سعد'), join('نورة'), join('فهد')];
+  R.updateSettings(room, { judging: 'host' });
+  assert.equal(room.settings.presenterReads, true, 'presenter-only is the default with a presenter');
+  R.startGame(room);
+  const g = room.game!;
+  G.pickCell(g, firstNeutral(g), 0, R.onlineRosters(room));
+
+  host.connected = 0;
+  host.offlineSince = 1_000;
+  R.ensureOnlineOwner(room, 1_000 + R.PRESENTER_GRACE_MS - 1);
+  assert.ok(R.isPresenter(room, host));
+  assert.equal(g.q!.stage, 'ready');
+
+  R.ensureOnlineOwner(room, 1_000 + R.PRESENTER_GRACE_MS);
+  assert.equal(g.q!.stage, 'resolved', 'the hidden question is burned before anyone inherits it');
+  assert.ok(others.some((p) => R.isPresenter(room, p)));
+  R.rooms.delete(room.code);
+});
