@@ -36,9 +36,8 @@ export function attachOnlineRooms(io: Server) {
       room.timer = null;
       const g = room.game;
       if (!g) return;
-      const rosters = R.onlineRosters(room);
       // A tick can chain (resolved -> next phase), so run until nothing is due.
-      while (G.tick(g, Date.now(), rosters)) {
+      while (G.tick(g, Date.now())) {
         /* keep advancing */
       }
       R.ensureOnlineOwner(room);
@@ -185,7 +184,7 @@ export function attachOnlineRooms(io: Server) {
           const picker = R.currentPicker(room);
           return { error: picker ? `الدور على ${picker.name} يختار الحرف` : 'مو دورك تختار' };
         }
-        return G.pickCell(g, String(p.cellId ?? ''), Date.now(), R.onlineRosters(room));
+        return G.pickCell(g, String(p.cellId ?? ''), Date.now());
       })
     );
     const presenterOnly =
@@ -201,13 +200,13 @@ export function attachOnlineRooms(io: Server) {
       withGame((g, room, player) =>
         R.isPresenter(room, player)
           ? { error: 'المقدم ما يضغط الجرس' }
-          : G.buzz(g, player, Date.now(), R.onlineRosters(room))
+          : G.buzz(g, player, Date.now())
       )
     );
     on(
       'q:answer',
       withGame((g, room, player, p) =>
-        G.answer(g, player, String(p.text ?? ''), Date.now(), R.onlineRosters(room))
+        G.answer(g, player, String(p.text ?? ''), Date.now())
       )
     );
     on(
@@ -219,7 +218,7 @@ export function attachOnlineRooms(io: Server) {
           ? [...room.players.values()].find((x) => x.id === answeringId) ?? null
           : null;
         const team = p.team === 'green' || p.team === 'orange' ? p.team : null;
-        return G.judge(g, p.correct === true, answeredBy, Date.now(), team, R.onlineRosters(room));
+        return G.judge(g, p.correct === true, answeredBy, Date.now(), team);
       })
     );
     on(

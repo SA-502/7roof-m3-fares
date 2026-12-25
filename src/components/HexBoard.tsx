@@ -11,6 +11,8 @@ interface HexBoardProps {
   winner: Team | null;
   editMode: boolean;
   disabled: boolean;
+  /** Outline the free letters in gold: it's this person's turn to choose. */
+  highlightOpen?: boolean;
   onCellClick: (cell: HexCell) => void;
 }
 
@@ -45,6 +47,7 @@ export const HexBoard: React.FC<HexBoardProps> = ({
   winner,
   editMode,
   disabled,
+  highlightOpen = false,
   onCellClick,
 }) => {
   const uid = useId().replace(/:/g, '');
@@ -228,7 +231,7 @@ export const HexBoard: React.FC<HexBoardProps> = ({
           textAnchor="middle"
           dominantBaseline="central"
           fill="#FFFFFF"
-          fontSize="14"
+          fontSize="18"
           fontWeight="800"
           className="font-display pointer-events-none"
         >
@@ -240,7 +243,7 @@ export const HexBoard: React.FC<HexBoardProps> = ({
           textAnchor="middle"
           dominantBaseline="central"
           fill="#FFFFFF"
-          fontSize="14"
+          fontSize="18"
           fontWeight="800"
           className="font-display pointer-events-none"
         >
@@ -253,7 +256,7 @@ export const HexBoard: React.FC<HexBoardProps> = ({
           textAnchor="middle"
           dominantBaseline="central"
           fill="#FFFFFF"
-          fontSize="13.5"
+          fontSize="17"
           fontWeight="800"
           transform={`rotate(60 ${leftMidX.toFixed(1)} ${leftMidY.toFixed(1)})`}
           className="font-display pointer-events-none"
@@ -266,7 +269,7 @@ export const HexBoard: React.FC<HexBoardProps> = ({
           textAnchor="middle"
           dominantBaseline="central"
           fill="#FFFFFF"
-          fontSize="13.5"
+          fontSize="17"
           fontWeight="800"
           transform={`rotate(60 ${rightMidX.toFixed(1)} ${rightMidY.toFixed(1)})`}
           className="font-display pointer-events-none"
@@ -313,6 +316,8 @@ export const HexBoard: React.FC<HexBoardProps> = ({
             fillUrl = `url(#${uid}-orange)`;
             strokeColor = isWinning ? '#FEF08A' : '#FDBA74';
             textColor = '#FFFFFF';
+          } else if (highlightOpen) {
+            strokeColor = '#F59E0B';
           }
 
           const outerPoints = getPointyHexPoints(pos.cx, pos.cy, radius);
@@ -363,7 +368,7 @@ export const HexBoard: React.FC<HexBoardProps> = ({
                 points={outerPoints}
                 fill={fillUrl}
                 stroke={strokeColor}
-                strokeWidth={isWinning || isSelected ? 3.5 : isBurned ? 1.5 : 2}
+                strokeWidth={isWinning || isSelected || (highlightOpen && isInteractive) ? 3.5 : isBurned ? 1.5 : 2}
                 strokeDasharray={isBurned ? '5 4' : undefined}
                 opacity={isBurned ? 0.55 : 1}
                 filter={isWinning ? `url(#${uid}-glow)` : undefined}

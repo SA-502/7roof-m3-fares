@@ -331,23 +331,16 @@ function rotationPool(room: Room, team: Team): Player[] {
   return online.length > 0 ? online : members;
 }
 
-/** Live rosters passed to game engine for 1-question cooldown. */
-export function onlineRosters(room: Room): G.OnlineRosters {
-  return {
-    green: rotationPool(room, 'green'),
-    orange: rotationPool(room, 'orange'),
-  };
-}
-
 /**
- * Whose turn it is to pick a letter: players of the team take turns in join order, skipping
- * anyone offline, so the same person never picks twice in a row.
+ * Who picks the next letter: the player whose right answer won the last one keeps the pick.
+ * Otherwise (or if they went offline) the team's players take turns in join order.
  */
 export function currentPicker(room: Room): Player | null {
   const g = room.game;
   if (!g || g.phase !== 'pick') return null;
   const pool = rotationPool(room, g.turn);
-  return pool.length > 0 ? pool[g.pickCounts[g.turn] % pool.length] : null;
+  const holder = pool.find((p) => p.id === g.holderId);
+  return holder ?? (pool.length > 0 ? pool[g.pickCounts[g.turn] % pool.length] : null);
 }
 
 /** The picker; the presenter (picking what the team calls out); the owner only if that team is empty. */

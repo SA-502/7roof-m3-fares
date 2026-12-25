@@ -334,8 +334,8 @@ export default function App() {
         return;
       }
       setCells(checked);
-      // Team that lost the cell gets to pick the next letter
-      setCurrentTurn(awardedTeam === 'green' ? 'orange' : 'green');
+      // Whoever answers right keeps the pick
+      setCurrentTurn(awardedTeam);
     } else if (payload.result === 'burned') {
       setHistory((prev) => [...prev.slice(-20), { cells, currentTurn, accuracy }]);
       const updated = cells.map((c) =>

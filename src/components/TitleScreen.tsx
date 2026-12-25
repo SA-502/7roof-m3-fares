@@ -217,7 +217,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
 
             {/* Symmetric Rhombus Board Visual Explainer */}
-            <div className="studio-card w-full max-w-[340px] rounded-2xl p-4">
+            <div className="studio-card w-full max-w-[250px] sm:max-w-[340px] rounded-2xl p-4">
               <svg viewBox="0 0 264 188" className="w-full h-auto" aria-hidden="true">
                 {/* Green top & bottom bars */}
                 <polygon points="34,12 178,12 170,22 42,22" fill="#16A34A" />
@@ -264,7 +264,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   );
                 })}
               </svg>
-              <div className="flex items-center justify-between text-xs mt-2 px-1">
+              <div className="flex flex-col sm:flex-row items-center justify-between text-sm sm:text-xs mt-2 px-1">
                 <span className="text-emerald-400 font-bold">↕ الأخضر: من فوق لتحت</span>
                 <span className="text-orange-400 font-bold">↔ البرتقالي: من اليمين لليسار</span>
               </div>
@@ -290,7 +290,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     العب أونلاين مع الشلة
                   </h2>
                   <p className="text-sm text-slate-300 mt-0.5 leading-relaxed">
-                    كل لاعب يدخل من جواله بالرمز أو الباركود · جرس جماعي متكافئ مع شاشة عرض للتلفزيون
+                    كل لاعب يدخل من جواله ويطلع له الجرس، وتقدرون تعرضون اللوحة على التلفزيون.
                   </p>
                 </div>
               </div>
@@ -300,10 +300,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 type="button"
                 onClick={handleCreateOnlineRoom}
                 disabled={roomBusy}
-                className="animate-buzzer-ready w-full py-4 px-6 rounded-2xl bg-amber-500 hover:bg-amber-400 active:scale-[0.99] disabled:opacity-50 text-[#0B1221] font-display font-black text-xl flex items-center justify-center gap-2.5 transition-all cursor-pointer"
+                className="key key-gold w-full py-4 px-6 text-xl"
               >
                 <Plus className="w-6 h-6 stroke-[2.8]" />
-                <span>{roomBusy ? 'جارٍ فتح الغرفة...' : 'أنشئ غرفة جماعية جديدة'}</span>
+                <span>{roomBusy ? 'جارٍ فتح الغرفة...' : 'أنشئ غرفة جديدة'}</span>
               </button>
 
               <div className="flex items-center gap-3 text-xs text-slate-400">
@@ -321,7 +321,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     setRoomError(null);
                     setJoinCode(normalizeRoomCode(e.target.value));
                   }}
-                  placeholder="أدخل رمز الغرفة — مثل K7M2QX"
+                  placeholder="رمز الغرفة"
+                  aria-label="رمز الغرفة"
                   dir={joinCode ? 'ltr' : 'rtl'}
                   inputMode="text"
                   autoCapitalize="characters"
@@ -329,14 +330,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   className={`flex-1 min-w-0 rounded-2xl bg-[#091122] border border-slate-700 focus:border-amber-400 outline-none px-4 py-3.5 text-center text-white ${
                     joinCode
                       ? 'font-display font-black text-xl tracking-[0.28em]'
-                      : 'text-sm text-slate-300 placeholder:text-slate-400'
+                      : 'text-base text-slate-300 placeholder:text-slate-400'
                   }`}
                 />
                 <button
                   id="join-online-room-btn"
                   type="submit"
                   disabled={roomBusy || joinCode.length < 6}
-                  className="shrink-0 rounded-2xl bg-[#162443] hover:bg-[#1D2F54] border border-slate-600 hover:border-amber-400 disabled:opacity-40 px-5 sm:px-6 font-display font-extrabold text-base text-white inline-flex items-center gap-2 transition-colors cursor-pointer"
+                  className="key shrink-0 px-5 sm:px-6 text-base"
                 >
                   <LogIn className="w-4 h-4" />
                   <span>دخول</span>
@@ -364,8 +365,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     <h3 className="font-display font-bold text-base text-white">
                       شاشة واحدة مع مقدّم (بدون جوالات)
                     </h3>
-                    <p className="text-xs text-slate-400 truncate">
-                      مناسب للتلفزيون أو اللابتوب عندما يدير مقدّم الجلسة شفهياً
+                    <p className="text-sm text-slate-300">
+                      المقدّم يدير اللعب من التلفزيون أو اللابتوب
                     </p>
                   </div>
                 </div>
@@ -374,7 +375,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   id="open-local-host-btn"
                   type="button"
                   onClick={() => setShowLocalSetup(true)}
-                  className="shrink-0 px-4 py-2.5 rounded-xl bg-[#162443] hover:bg-[#1E3158] border border-slate-600 hover:border-amber-400/70 text-sm font-display font-bold text-slate-100 transition-colors cursor-pointer"
+                  className="key shrink-0 px-4 py-3 text-sm"
                 >
                   إعداد وبدء
                 </button>
@@ -597,7 +598,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 setShowLocalSetup(false);
                 onStart();
               }}
-              className="w-full py-3.5 px-6 rounded-2xl bg-amber-500 hover:bg-amber-400 text-[#0B1221] font-display font-black text-lg flex items-center justify-center gap-2 cursor-pointer"
+              className="key key-gold w-full py-3.5 px-6 text-lg"
             >
               <Play className="w-5 h-5 fill-current" />
               <span>ابدأ الجلسة الآن</span>

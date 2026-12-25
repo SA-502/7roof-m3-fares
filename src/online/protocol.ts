@@ -45,7 +45,7 @@ export type QuestionStage = 'ready' | 'buzz' | 'answer' | 'resolved';
 
 /**
  * Who may buzz, in order; each wrong answer or timeout moves on:
- * first: anyone on either team (reading lock and 1-question cooldown apply).
+ * first: anyone on either team (once the reading lock ends).
  * second: only the team that has not answered yet, if they want it.
  * open: anyone, as many times as they like. With a presenter there is no clock at all.
  */
@@ -90,8 +90,6 @@ export interface QuestionView {
   buzzTeam: Team | null;
   /** The player who just missed waits until `at` (server clock) so others get a go at the buzzer. */
   retry: { playerId: string; at: number } | null;
-  /** Players resting on initial buzz for this question because they buzzed last question (when team has 2+ online). */
-  cooldownPlayerIds: string[];
   /** Two-team consent votes to swap the current question in auto mode. */
   swapVotes: { green: boolean; orange: boolean };
   canSwap: boolean;
@@ -110,7 +108,7 @@ export interface GameView {
   phase: OnlinePhase;
   /** Team that picks the next letter. */
   turn: Team;
-  /** The player of that team whose turn it is to pick (rotates fairly). */
+  /** The player of that team who picks: whoever answered the last question right, else the team's rotation. */
   picker: { id: string; name: string } | null;
   question: QuestionView | null;
   round: number;

@@ -45,47 +45,55 @@ test('hex rhombus geometry is 100% transpose-symmetric between Green and Orange'
   }
 });
 
-test('open buzzer + 1-question cooldown prevents one fast player from monopolizing', () => {
+test('whoever answers right keeps the pick, and nobody is ever locked out of the next buzzer', () => {
   const g = G.newGame(opts());
   const fares = player('fares', 'green');
-  const manshar = player('manshar', 'green');
   const saad = player('saad', 'orange');
-  const faisal = player('faisal', 'orange');
-  const rosters: G.OnlineRosters = {
-    green: [fares, manshar],
-    orange: [saad, faisal],
+  const win = (p: G.Contestant, at: number) => {
+    G.pickCell(g, firstNeutral(g), at);
+    assert.deepEqual(G.buzz(g, p, open(g)), { ok: true }, `${p.id} may buzz`);
+    G.answer(g, p, rightAnswer(g), open(g, 1));
+    G.tick(g, open(g, 1) + G.RESULT_PAUSE_MS);
   };
 
-  // Q1: Fares buzzes and wins the cell for Green
-  const c1 = firstNeutral(g);
-  assert.deepEqual(G.pickCell(g, c1, 0, rosters), { ok: true });
-  assert.deepEqual(G.buzz(g, fares, open(g), rosters), { ok: true });
-  assert.deepEqual(G.answer(g, fares, rightAnswer(g), open(g, 1), rosters), { ok: true });
-  assert.equal(g.cells.find((c) => c.id === c1)!.owner, 'green');
-  G.tick(g, open(g, 1) + G.RESULT_PAUSE_MS, rosters);
-  assert.equal(g.turn, 'orange', 'Orange lost the cell, so Orange picks next');
+  win(fares, 0);
+  assert.deepEqual([g.turn, g.holderId], ['green', 'fares']);
+  win(fares, 50_000); // twice in a row: still allowed to buzz, still holds the pick
+  assert.deepEqual([g.turn, g.holderId], ['green', 'fares']);
+  win(saad, 100_000);
+  assert.deepEqual([g.turn, g.holderId], ['orange', 'saad'], 'a right answer takes the pick over');
 
-  // Q2: Fares is on 1-question cooldown; Manshar, Saad, and Faisal can buzz
-  const c2 = firstNeutral(g);
-  assert.deepEqual(G.pickCell(g, c2, 50_000, rosters), { ok: true });
-  assert.deepEqual(g.q!.cooldownPlayerIds, ['fares']);
-  assert.ok('error' in G.buzz(g, fares, open(g), rosters), 'Fares rests for 1 question');
-  assert.deepEqual(G.buzz(g, saad, open(g, 1), rosters), { ok: true }, 'Saad can buzz');
-  assert.deepEqual(G.answer(g, saad, rightAnswer(g), open(g, 2), rosters), { ok: true });
-  G.tick(g, open(g, 2) + G.RESULT_PAUSE_MS, rosters);
+  // Nobody answers: the pick passes to the other team
+  G.pickCell(g, firstNeutral(g), 150_000);
+  const end = open(g, G.BUZZ_WINDOW_MS);
+  G.tick(g, end);
+  G.tick(g, end + G.RESULT_PAUSE_MS);
+  assert.deepEqual([g.turn, g.holderId], ['green', null]);
+});
 
-  // Q3: Fares is free again, and Saad now rests for 1 question!
-  const c3 = firstNeutral(g);
-  assert.deepEqual(G.pickCell(g, c3, 100_000, rosters), { ok: true });
-  assert.deepEqual(g.q!.cooldownPlayerIds, ['saad']);
-  assert.deepEqual(G.buzz(g, fares, open(g), rosters), { ok: true }, 'Fares is eligible again');
+test('rooms: the player who answered right picks next; if they drop, their team takes turns', () => {
+  const room = R.createRoom()!;
+  const join = (name: string) => {
+    const p = (R.joinRoom(room, null, name) as { player: R.Player }).player;
+    p.connected = 1;
+    return p;
+  };
+  const [g1, o1, g2, o2] = ['ز', 'س', 'ص', 'ع'].map(join); // seats alternate: green, orange, green, orange
+  assert.deepEqual([g1, o1, g2, o2].map((p) => p.seat), ['green', 'orange', 'green', 'orange']);
+  R.startGame(room);
+  const g = room.game!;
+  assert.equal(R.currentPicker(room), g1);
 
-  // Single-player bypass: if Faisal goes offline, Saad is NOT locked out on Q4
-  G.answer(g, fares, rightAnswer(g), open(g, 1), rosters);
-  G.tick(g, open(g, 1) + G.RESULT_PAUSE_MS, rosters);
-  const soloGreenRosters: G.OnlineRosters = { green: [fares], orange: [saad, faisal] };
-  G.pickCell(g, firstNeutral(g), 150_000, soloGreenRosters);
-  assert.deepEqual(g.q!.cooldownPlayerIds, [], 'solo online player never gets locked out');
+  G.pickCell(g, firstNeutral(g), 0);
+  G.buzz(g, o2, open(g));
+  G.answer(g, o2, rightAnswer(g), open(g, 1));
+  G.tick(g, open(g, 1) + G.RESULT_PAUSE_MS);
+  assert.equal(R.currentPicker(room), o2, 'the one who answered, not the first in the rotation');
+  assert.ok(R.canPick(room, o2) && !R.canPick(room, o1) && !R.canPick(room, g2));
+
+  o2.connected = 0;
+  assert.equal(R.currentPicker(room), o1, 'the game does not wait for someone who left');
+  R.rooms.delete(room.code);
 });
 
 test('after a miss: the other team may buzz, then it is open to everyone (auto mode, capped)', () => {
@@ -93,32 +101,31 @@ test('after a miss: the other team may buzz, then it is open to everyone (auto m
   const fares = player('fares', 'green');
   const saad = player('saad', 'orange');
   const faisal = player('faisal', 'orange');
-  const rosters: G.OnlineRosters = { green: [fares], orange: [saad, faisal] };
   const view = () => G.viewOf(g, { seesAnswer: false })!.question!;
 
-  G.pickCell(g, firstNeutral(g), 0, rosters);
-  G.buzz(g, fares, open(g), rosters);
+  G.pickCell(g, firstNeutral(g), 0);
+  G.buzz(g, fares, open(g));
   let t = open(g, 1_000);
-  G.answer(g, fares, 'تخمين قريب خاطئ', t, rosters);
+  G.answer(g, fares, 'تخمين قريب خاطئ', t);
 
   assert.deepEqual([view().stage, view().chance, view().buzzTeam], ['buzz', 'second', 'orange']);
   assert.deepEqual(view().wrongGuesses, [], 'the wrong guess stays hidden while the question is live');
-  assert.ok('error' in G.buzz(g, fares, t + 5_000, rosters), 'only the other team for now');
+  assert.ok('error' in G.buzz(g, fares, t + 5_000), 'only the other team for now');
 
   // Orange lets it pass: open to everyone, including Fares again
   t += G.SECOND_CHANCE_MS;
-  G.tick(g, t, rosters);
+  G.tick(g, t);
   assert.deepEqual([view().stage, view().chance, view().buzzTeam], ['buzz', 'open', null]);
   const end = t + G.OPEN_WINDOW_MS;
   assert.equal(g.q!.deadline, end);
-  assert.deepEqual(G.buzz(g, fares, t + 1, rosters), { ok: true });
-  G.answer(g, fares, 'خطأ ثاني', t + 2, rosters);
-  assert.ok('error' in G.buzz(g, fares, t + 3, rosters), 'short wait so others get a go');
-  assert.deepEqual(G.buzz(g, faisal, t + 3, rosters), { ok: true });
-  G.answer(g, faisal, 'خطأ ثالث', t + 4, rosters);
+  assert.deepEqual(G.buzz(g, fares, t + 1), { ok: true });
+  G.answer(g, fares, 'خطأ ثاني', t + 2);
+  assert.ok('error' in G.buzz(g, fares, t + 3), 'short wait so others get a go');
+  assert.deepEqual(G.buzz(g, faisal, t + 3), { ok: true });
+  G.answer(g, faisal, 'خطأ ثالث', t + 4);
   assert.equal(g.q!.deadline, end, 'misses do not extend the open time');
-  assert.deepEqual(G.buzz(g, fares, t + 4_000, rosters), { ok: true });
-  G.answer(g, fares, rightAnswer(g), t + 4_001, rosters);
+  assert.deepEqual(G.buzz(g, fares, t + 4_000), { ok: true });
+  G.answer(g, fares, rightAnswer(g), t + 4_001);
   assert.equal(g.q!.result!.winner, 'green');
   assert.equal(view().wrongGuesses.length, 3);
 });
@@ -127,16 +134,15 @@ test('auto open time ends even if someone is mid-answer when it runs out', () =>
   const g = G.newGame(opts());
   const fares = player('fares', 'green');
   const saad = player('saad', 'orange');
-  const rosters: G.OnlineRosters = { green: [fares], orange: [saad] };
-  G.pickCell(g, firstNeutral(g), 0, rosters);
-  G.buzz(g, fares, open(g), rosters);
-  G.answer(g, fares, 'خطأ', open(g, 1), rosters);
-  G.buzz(g, saad, open(g, 2), rosters);
-  G.answer(g, saad, 'خطأ', open(g, 3), rosters);
+  G.pickCell(g, firstNeutral(g), 0);
+  G.buzz(g, fares, open(g));
+  G.answer(g, fares, 'خطأ', open(g, 1));
+  G.buzz(g, saad, open(g, 2));
+  G.answer(g, saad, 'خطأ', open(g, 3));
   const end = g.q!.openUntil!;
-  G.buzz(g, fares, end - 1, rosters);
-  assert.equal(G.tick(g, end, rosters), false, 'they still get their answer time');
-  G.tick(g, end + 15_000, rosters);
+  G.buzz(g, fares, end - 1);
+  assert.equal(G.tick(g, end), false, 'they still get their answer time');
+  G.tick(g, end + 15_000);
   assert.equal(g.q!.stage, 'resolved');
 });
 
@@ -247,8 +253,7 @@ test('presenter reads: the question text and id never reach players or displays'
   const g = G.newGame(oralOpts());
   const fares = player('fares', 'green');
   const saad = player('saad', 'orange');
-  const rosters: G.OnlineRosters = { green: [fares], orange: [saad] };
-  const { question: text } = (G.pickCell(g, firstNeutral(g), 0, rosters), g.q!.question);
+  const { question: text } = (G.pickCell(g, firstNeutral(g), 0), g.q!.question);
 
   const check = (stage: string) => {
     assert.equal(g.q!.stage, stage);
@@ -266,11 +271,11 @@ test('presenter reads: the question text and id never reach players or displays'
   check('ready');
   G.startReading(g, 1_000);
   check('buzz');
-  G.buzz(g, fares, 1_500, rosters);
+  G.buzz(g, fares, 1_500);
   check('answer');
-  G.judge(g, false, fares, 2_000, 'green', rosters);
+  G.judge(g, false, fares, 2_000, 'green');
   check('buzz');
-  G.judge(g, true, null, 3_000, 'orange', rosters);
+  G.judge(g, true, null, 3_000, 'orange');
   check('resolved');
 });
 
@@ -278,11 +283,10 @@ test('presenter reads: buzz may interrupt, then second chance, then open time wi
   const g = G.newGame(oralOpts());
   const fares = player('fares', 'green');
   const saad = player('saad', 'orange');
-  const rosters: G.OnlineRosters = { green: [fares], orange: [saad] };
-  G.pickCell(g, firstNeutral(g), 0, rosters);
+  G.pickCell(g, firstNeutral(g), 0);
 
-  assert.ok('error' in G.buzz(g, fares, 500, rosters), 'locked until the presenter starts');
-  assert.ok('error' in G.judge(g, true, null, 500, 'green', rosters));
+  assert.ok('error' in G.buzz(g, fares, 500), 'locked until the presenter starts');
+  assert.ok('error' in G.judge(g, true, null, 500, 'green'));
   assert.equal(G.tick(g, 10 * 60_000), false, 'no clock runs while the presenter prepares');
   assert.deepEqual(G.swapQuestion(g, 600), { ok: true });
   assert.equal(g.q!.stage, 'ready', 'a swapped question is prepared again');
@@ -290,40 +294,39 @@ test('presenter reads: buzz may interrupt, then second chance, then open time wi
   assert.deepEqual(G.startReading(g, 1_000), { ok: true });
   assert.ok('error' in G.startReading(g, 1_100), 'double tap is harmless');
   assert.ok(g.q!.deadline! > 1_000 + G.BUZZ_WINDOW_MS, 'reading time is added to the window');
-  assert.deepEqual(G.buzz(g, fares, 1_050, rosters), { ok: true }, 'may interrupt the reading');
+  assert.deepEqual(G.buzz(g, fares, 1_050), { ok: true }, 'may interrupt the reading');
 
   // Fares runs out of time just before the presenter taps "wrong": Orange must keep its chance
-  G.tick(g, 16_050, rosters);
+  G.tick(g, 16_050);
   assert.equal(g.q!.buzzTeam, 'orange');
   assert.ok(g.q!.deadline! > 16_050 + G.SECOND_CHANCE_MS, 'time to hear the question again');
-  assert.ok('error' in G.judge(g, false, fares, 16_100, 'green', rosters));
-  G.buzz(g, saad, 16_200, rosters);
-  assert.ok('error' in G.judge(g, false, saad, 16_300, 'green', rosters));
+  assert.ok('error' in G.judge(g, false, fares, 16_100, 'green'));
+  G.buzz(g, saad, 16_200);
+  assert.ok('error' in G.judge(g, false, saad, 16_300, 'green'));
   assert.equal(g.q!.answeringTeam, 'orange');
 
-  G.judge(g, false, saad, 17_000, 'orange', rosters);
+  G.judge(g, false, saad, 17_000, 'orange');
   assert.equal(g.q!.chance, 'open');
   assert.equal(g.q!.deadline, null);
-  assert.equal(G.tick(g, 60 * 60_000, rosters), false, 'open time never runs out with a presenter');
-  assert.deepEqual(G.buzz(g, fares, 60 * 60_000, rosters), { ok: true });
+  assert.equal(G.tick(g, 60 * 60_000), false, 'open time never runs out with a presenter');
+  assert.deepEqual(G.buzz(g, fares, 60 * 60_000), { ok: true });
 });
 
 test('undo takes back each presenter step, including a won round, and a double tap takes back one', () => {
   const g = G.newGame(oralOpts());
   const fares = player('fares', 'green');
   const saad = player('saad', 'orange');
-  const rosters: G.OnlineRosters = { green: [fares], orange: [saad] };
   const last = () => G.viewOf(g, { seesAnswer: true })!.undo!;
 
   // Green is one cell away from winning
   const target = g.cells.find((c) => c.row === 4 && c.col === 0)!.id;
   g.cells = g.cells.map((c) => (c.col === 0 && c.id !== target ? { ...c, owner: 'green' } : c));
-  G.pickCell(g, target, 0, rosters);
+  G.pickCell(g, target, 0);
   const text = g.q!.question.question;
   G.startReading(g, 1_000);
-  G.buzz(g, fares, 2_000, rosters);
-  G.judge(g, true, fares, 3_000, 'green', rosters);
-  G.tick(g, 3_000 + G.RESULT_PAUSE_MS, rosters);
+  G.buzz(g, fares, 2_000);
+  G.judge(g, true, fares, 3_000, 'green');
+  G.tick(g, 3_000 + G.RESULT_PAUSE_MS);
   assert.equal(g.phase, 'over', 'this board is won by that verdict');
   assert.deepEqual([g.scores.green, fares.correct, g.roundStats.green.correct], [1, 1, 1]);
   assert.equal(G.viewOf(g, { seesAnswer: false })!.undo, null, 'players are not offered undo');
@@ -339,7 +342,7 @@ test('undo takes back each presenter step, including a won round, and a double t
   assert.ok(g.q!.deadline! >= 20_000 + G.UNDO_MIN_MS, 'the clock leaves time to judge again');
 
   // Wrong verdict → undo → the answering player is back
-  G.judge(g, false, fares, 21_000, 'green', rosters);
+  G.judge(g, false, fares, 21_000, 'green');
   assert.equal(g.q!.chance, 'second');
   G.undo(g, last().id, 22_000);
   assert.deepEqual([g.q!.stage, g.q!.answeringPlayerId, g.q!.chance], ['answer', 'fares', 'first']);
@@ -347,8 +350,8 @@ test('undo takes back each presenter step, including a won round, and a double t
 
   // Skip, then the board moved on to another letter: undo returns first to the pick, then to the question
   G.skip(g, 23_000);
-  G.tick(g, 23_000 + G.RESULT_PAUSE_MS, rosters);
-  G.pickCell(g, firstNeutral(g), 30_000, rosters);
+  G.tick(g, 23_000 + G.RESULT_PAUSE_MS);
+  G.pickCell(g, firstNeutral(g), 30_000);
   G.undo(g, last().id, 31_000);
   assert.equal(g.phase, 'pick');
   G.undo(g, last().id, 32_000);
@@ -374,7 +377,7 @@ test('presenter keeps the role through a short disconnect, then the open questio
   assert.equal(room.settings.presenterReads, true, 'presenter-only is the default with a presenter');
   R.startGame(room);
   const g = room.game!;
-  G.pickCell(g, firstNeutral(g), 0, R.onlineRosters(room));
+  G.pickCell(g, firstNeutral(g), 0);
 
   host.connected = 0;
   host.offlineSince = 1_000;

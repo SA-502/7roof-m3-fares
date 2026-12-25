@@ -48,7 +48,7 @@ export function VersionBadge() {
     <>
       <div
         id="app-version"
-        className="fixed bottom-px right-2 z-50 pointer-events-none select-none text-[10px] leading-none text-slate-400 tabular-nums"
+        className="fixed bottom-px right-2 z-50 pointer-events-none select-none rounded-sm bg-[#070d19]/85 px-1 text-[10px] leading-none text-slate-400 tabular-nums"
       >
         آخر تحديث <bdi dir="ltr">{formatDate(__APP_VERSION__.date)}</bdi> ·{' '}
         <bdi dir="ltr">{__APP_VERSION__.id}</bdi>

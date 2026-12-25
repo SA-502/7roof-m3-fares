@@ -7,7 +7,6 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  Bell,
   Check,
   Copy,
   Crown,
@@ -19,7 +18,6 @@ import {
   LogOut,
   Map as MapIcon,
   Mic,
-  PauseCircle,
   Play,
   QrCode,
   RefreshCw,
@@ -46,8 +44,8 @@ import {
   type PlayerView,
   type QuestionStage as QuestionStageName,
   type RoomView,
-  type Seat,
 } from './protocol';
+import { BuzzerDock, JoinTeamCard } from './BuzzerDock';
 import { savedName, usePreciseTimer, useRoom } from './useRoom';
 
 type Actions = ReturnType<typeof useRoom>['actions'];
@@ -57,8 +55,8 @@ const TEAM_TEXT: Record<Team, string> = {
   orange: 'text-orange-400',
 };
 const TEAM_BG: Record<Team, string> = {
-  green: 'bg-emerald-600',
-  orange: 'bg-orange-600',
+  green: 'bg-[#15803d]',
+  orange: 'bg-[#c2410c]',
 };
 const TEAM_BORDER: Record<Team, string> = {
   green: 'border-emerald-500/55',
@@ -107,8 +105,11 @@ export default function OnlineRoom({ code, display }: { code: string; display: b
     );
   }
 
+  // During a round the page is exactly one screen tall, so the buzzer is never below the fold
   return (
-    <div className="studio-backdrop min-h-[100dvh] text-slate-100 flex flex-col">
+    <div
+      className={`studio-backdrop text-slate-100 flex flex-col ${state?.game ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh]'}`}
+    >
       <Header
         code={code}
         state={state}
@@ -129,7 +130,7 @@ export default function OnlineRoom({ code, display }: { code: string; display: b
         display={display}
       />
 
-      {display && (
+      {display && !state?.game && (
         <div className="shrink-0 bg-sky-500/12 border-b border-sky-400/30 px-4 py-1.5 flex items-center justify-center gap-3 flex-wrap text-xs sm:text-sm">
           <span className="inline-flex items-center gap-1.5 font-bold text-sky-200">
             <Tv className="w-4 h-4" />
@@ -223,13 +224,19 @@ function Header({
   const g = state?.game;
   const greenName = state?.settings.greenName ?? 'الأخضر';
   const orangeName = state?.settings.orangeName ?? 'البرتقالي';
+  // The team everyone is waiting for: picking, answering, or holding the second chance
+  const activeTeam: Team | null = !g
+    ? null
+    : g.phase === 'pick'
+      ? g.turn
+      : (g.question?.answeringTeam ?? g.question?.buzzTeam ?? null);
   const canEndRound = !!state?.me?.isOwner && !display && !!g && g.phase !== 'over';
 
   return (
     <header className="shrink-0 px-3 sm:px-5 py-2.5 border-b border-slate-800/80 bg-[#0A1224]/95 flex items-center gap-2 sm:gap-3 flex-wrap">
       <a
         href="/"
-        className="font-display font-black text-base sm:text-lg text-white hover:text-amber-300 transition-colors"
+        className={`font-display font-black text-base sm:text-lg text-white hover:text-amber-300 transition-colors ${g ? 'hidden sm:inline' : ''}`}
       >
         حروف مع فارس
       </a>
@@ -262,18 +269,21 @@ function Header({
       </span>
 
       {g && (
-        <div className="flex items-center gap-2.5 mx-auto order-last sm:order-none w-full sm:w-auto justify-center pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-800/60">
-          <ScoreChip
+        <div className="order-last sm:order-none w-full sm:w-auto sm:flex-1 sm:max-w-2xl mx-auto flex items-stretch gap-2">
+          <TeamScore
             team="green"
+            active={activeTeam === 'green'}
             name={greenName}
             wins={g.scores.green}
             cells={g.cells.filter((c) => c.owner === 'green').length}
           />
-          <span className="text-[11px] text-amber-400 font-display font-bold px-1 tabular-nums">
-            جولة {g.round}
-          </span>
-          <ScoreChip
+          <div className="shrink-0 px-1 flex flex-col items-center justify-center font-display text-amber-300 leading-tight">
+            <span className="text-xs font-bold">جولة</span>
+            <span className="text-xl font-black tabular-nums">{g.round}</span>
+          </div>
+          <TeamScore
             team="orange"
+            active={activeTeam === 'orange'}
             name={orangeName}
             wins={g.scores.orange}
             cells={g.cells.filter((c) => c.owner === 'orange').length}
@@ -304,31 +314,38 @@ function Header({
   );
 }
 
-function ScoreChip({
+function TeamScore({
   team,
   name,
   wins,
   cells,
+  active,
 }: {
   team: Team;
   name: string;
   wins: number;
   cells: number;
+  active: boolean;
 }) {
   return (
-    <div className="flex items-center gap-1.5">
-      <div
-        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg ${TEAM_BG[team]} text-white font-display font-black text-sm sm:text-base tabular-nums flex items-center justify-center`}
-      >
-        {wins}
+    <div
+      data-active={active}
+      className={`flex-1 min-w-0 rounded-2xl px-3 py-1.5 text-white transition-shadow ${
+        team === 'green' ? 'bg-[#0f6b31]' : 'bg-[#b03c08]'
+      } ${active ? 'ring-3 ring-amber-300' : ''}`}
+    >
+      <div className="font-display font-black text-sm max-[380px]:text-xs sm:text-base truncate">
+        {team === 'green' ? '↕' : '↔'} {name}
       </div>
-      <div className="leading-tight">
-        <div
-          className={`text-[11px] font-bold max-w-[92px] sm:max-w-[120px] truncate ${TEAM_TEXT[team]}`}
-        >
-          {team === 'green' ? '↕' : '↔'} {name}
-        </div>
-        <div className="text-[10px] text-slate-400 tabular-nums">{cells} خلية</div>
+      <div className="flex items-center gap-3.5 font-display font-black text-lg leading-tight tabular-nums">
+        <span className="inline-flex items-center gap-1.5" title="الخلايا">
+          <span className="hex w-3.5 h-4 bg-white" aria-hidden="true" />
+          <span aria-label={`${cells} خلايا`}>{cells}</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5" title="الجولات المكسوبة">
+          <Trophy className="w-4 h-4 text-amber-200" aria-hidden="true" />
+          <span aria-label={`${wins} جولات مكسوبة`}>{wins}</span>
+        </span>
       </div>
     </div>
   );
@@ -349,7 +366,7 @@ function IconButton({
       onClick={onClick}
       title={label}
       aria-label={label}
-      className="w-9 h-9 rounded-xl bg-[#13203B] border border-slate-700 hover:border-amber-400 text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+      className="key w-10 h-10 text-slate-100"
     >
       {children}
     </button>
@@ -396,7 +413,7 @@ function NameModal({ onSubmit }: { onSubmit: (name: string) => Promise<string | 
           id="player-join-submit-btn"
           type="submit"
           disabled={busy || !name.trim()}
-          className="w-full rounded-2xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 py-3.5 font-display font-black text-lg text-[#0B1221] cursor-pointer"
+          className="key key-gold w-full py-3.5 text-lg"
         >
           دخول الغرفة
         </button>
@@ -535,7 +552,7 @@ function RulesOverlay({
             السفلي، و<b className="text-orange-400">{orangeName} (↔)</b> من الحد الأيمن إلى الأيسر.
           </li>
           <li>
-            يتناوب لاعبو الفريق على اختيار الحرف،{' '}
+            الفريق صاحب الدور يختار الحرف،{' '}
             {presenterReads
               ? 'ويظهر السؤال للمقدّم وحده ويقرؤه عليكم بصوته. الإجابة تبدأ بنفس الحرف.'
               : 'ويظهر سؤال تبدأ إجابته بنفس الحرف.'}
@@ -553,10 +570,6 @@ function RulesOverlay({
             )}
           </li>
           <li>
-            <b>تهدئة عادلة:</b> من يضغط الجرس لفريقه يأخذ استراحة في السؤال التالي فقط (إن كان معه
-            زملاء في الفريق) حتى يشارك الجميع ولا يحتكر الأسرع اللعب.
-          </li>
-          <li>
             {judging === 'auto'
               ? 'من يضغط الجرس يكتب الإجابة على جواله (مع تسامح ذكي مع الهمزات و«ال» والألقاب).'
               : 'من يضغط الجرس يجيب بصوته، والمقدّم يحكم صح أو خطأ.'}
@@ -570,15 +583,15 @@ function RulesOverlay({
             {judging === 'host' ? '، حتى تطلع الإجابة أو يتخطى المقدّم' : ''}.
           </li>
           <li>
-            الفريق الذي <b>لم يكسب الحرف</b> يختار الحرف التالي، وإذا ضاع السؤال بلا فائز يتغير حرف
-            الخلية تلقائياً.
+            <b>اللي يجاوب صح يتمسك بالاختيار</b> ويختار الحرف الجاي. وإذا ما جاوب أحد، ينتقل الدور
+            للفريق الثاني ويتغير حرف الخلية.
           </li>
         </ol>
 
         <button
           type="button"
           onClick={onClose}
-          className="w-full rounded-2xl bg-amber-500 hover:bg-amber-400 py-3 font-display font-black text-[#0B1221] cursor-pointer"
+          className="key key-gold w-full py-3.5"
         >
           واضح، يلا نلعب!
         </button>
@@ -647,6 +660,12 @@ function Lobby({
         </div>
       )}
 
+      {me && !me.isPresenter && me.seat === 'spectator' && (
+        <div className="rounded-2xl border border-sky-400/50 bg-sky-500/12 px-4 py-3 font-bold text-sky-100">
+          أنت متفرج، وما يطلع لك الجرس. اختر فريقك من تحت عشان تلعب.
+        </div>
+      )}
+
       {/* Side-by-side Green & Orange Team Cards with inline rename for Owner */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <TeamCard
@@ -681,9 +700,9 @@ function Lobby({
           <button
             type="button"
             onClick={() => actions.setSeat('spectator')}
-            className="text-xs text-slate-400 hover:text-slate-200 underline cursor-pointer"
+            className="min-h-11 px-4 text-sm text-slate-300 hover:text-white underline underline-offset-4 cursor-pointer"
           >
-            التحويل إلى متفرج فقط
+            أبي أتفرج بس (بدون جرس)
           </button>
         </div>
       )}
@@ -701,7 +720,7 @@ function Lobby({
       {!display && (
         <div
           className="fixed bottom-0 inset-x-0 z-30 bg-[#0A1224]/95 backdrop-blur-xs border-t border-slate-800 px-3 py-3"
-          style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+          style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}
         >
           <div className="max-w-5xl mx-auto">
             {owner ? (
@@ -711,7 +730,7 @@ function Lobby({
                   type="button"
                   onClick={() => actions.start()}
                   disabled={!canStart}
-                  className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed py-3.5 font-display font-black text-lg text-[#0B1221] cursor-pointer"
+                  className="key key-gold flex-1 py-3.5 text-xl"
                 >
                   <Play className="w-5 h-5 fill-current" />
                   <span>ابدأ اللعبة</span>
@@ -720,7 +739,8 @@ function Lobby({
                   type="button"
                   onClick={() => actions.shuffleTeams()}
                   title="خلط اللاعبين عشوائياً بين الفريقين"
-                  className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-[#162443] border border-slate-600 hover:border-amber-400 px-4 font-display font-bold text-sm text-white cursor-pointer"
+                  aria-label="خلط الفرق"
+                  className="key px-5 text-sm"
                 >
                   <Shuffle className="w-4 h-4" />
                   <span className="hidden sm:inline">خلط الفرق</span>
@@ -814,7 +834,7 @@ function InviteStrip({
         <button
           type="button"
           onClick={onOpenQr}
-          className="px-3 py-2 rounded-xl bg-[#162443] border border-slate-600 hover:border-amber-400 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+          className="key px-3.5 py-2.5 text-sm"
         >
           <QrCode className="w-4 h-4 text-amber-300" />
           <span>الباركود</span>
@@ -826,14 +846,14 @@ function InviteStrip({
           href={`https://wa.me/?text=${encodeURIComponent(message)}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-[#25D366] hover:opacity-95 text-[#0B1221] text-xs sm:text-sm font-display font-black text-center"
+          className="key flex-1 sm:flex-none px-4 py-3 text-sm text-[#0B1221] [--face:#25D366] [--edge:#128040]"
         >
           واتساب
         </a>
         <button
           type="button"
           onClick={copy}
-          className="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-[#162443] border border-slate-600 hover:border-amber-400 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          className="key flex-1 sm:flex-none px-3.5 py-3 text-sm"
         >
           {copied ? (
             <Check className="w-4 h-4 text-emerald-400" />
@@ -846,7 +866,7 @@ function InviteStrip({
           type="button"
           onClick={nativeShare}
           aria-label="مشاركة"
-          className="px-3 py-2.5 rounded-xl bg-[#162443] border border-slate-600 hover:border-amber-400 text-slate-200 inline-flex items-center justify-center cursor-pointer"
+          className="key px-4 py-3"
         >
           <Share2 className="w-4 h-4" />
         </button>
@@ -855,7 +875,7 @@ function InviteStrip({
           target="_blank"
           rel="noopener noreferrer"
           title="فتح شاشة عرض للتلفزيون"
-          className="hidden md:inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#162443] border border-slate-600 hover:border-sky-400 text-xs font-bold text-sky-300"
+          className="key hidden md:inline-flex px-3.5 py-3 text-sm text-sky-200"
         >
           <Tv className="w-4 h-4" />
           <span>شاشة عرض</span>
@@ -919,7 +939,7 @@ function TeamCard({
             />
           ) : (
             <div className="flex items-center gap-1.5">
-              <h3 className={`font-display font-black text-lg truncate ${TEAM_TEXT[team]}`}>
+              <h3 className={`font-display font-black text-xl truncate ${TEAM_TEXT[team]}`}>
                 {team === 'green' ? '↕' : '↔'} {teamName}
               </h3>
               {isOwner && (
@@ -934,8 +954,8 @@ function TeamCard({
               )}
             </div>
           )}
-          <div className="text-[11px] text-slate-400">
-            {team === 'green' ? 'يوصل من فوق لتحت ↕' : 'يوصل من اليمين لليسار ↔'}
+          <div className="text-sm text-slate-300">
+            {team === 'green' ? 'يوصل من فوق لتحت' : 'يوصل من اليمين لليسار'}
           </div>
         </div>
         <span className="rounded-full bg-[#091122] border border-slate-700 px-2.5 py-0.5 text-xs font-bold text-slate-300 tabular-nums">
@@ -956,7 +976,7 @@ function TeamCard({
         <button
           type="button"
           onClick={() => actions.setSeat(team)}
-          className={`mt-auto w-full rounded-xl ${TEAM_BG[team]} hover:opacity-95 py-2.5 font-display font-bold text-white text-sm cursor-pointer`}
+          className={`key key-${team} mt-auto w-full py-3 text-base`}
         >
           انضم إلى {teamName}
         </button>
@@ -980,7 +1000,7 @@ function PlayerChip({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${
+      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-base ${
         isMe
           ? 'border-amber-400 bg-amber-400/12 text-white'
           : 'border-slate-700 bg-[#091122] text-slate-200'
@@ -999,17 +1019,17 @@ function PlayerChip({
             type="button"
             title="نقل ملكية الغرفة إليه"
             onClick={() => actions.transferOwner(p.id)}
-            className="text-slate-400 hover:text-amber-300 cursor-pointer"
+            className="p-2 -my-1.5 text-slate-300 hover:text-amber-300 cursor-pointer"
           >
-            <Crown className="w-3.5 h-3.5" />
+            <Crown className="w-4 h-4" />
           </button>
           <button
             type="button"
             title="إخراج من الغرفة"
             onClick={() => actions.kick(p.id)}
-            className="text-slate-400 hover:text-rose-400 cursor-pointer"
+            className="p-2 -my-1.5 -me-2 text-slate-300 hover:text-rose-400 cursor-pointer"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </>
       )}
@@ -1020,7 +1040,7 @@ function PlayerChip({
 function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }) {
   const s = state.settings;
   const pill = (active: boolean) =>
-    `rounded-xl border px-3 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+    `rounded-xl border-2 px-3 py-2.5 text-sm font-bold transition-colors cursor-pointer ${
       active
         ? 'border-amber-400 bg-amber-400/15 text-amber-200'
         : 'border-slate-700 bg-[#091122] text-slate-300 hover:border-slate-500'
@@ -1044,10 +1064,10 @@ function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }
           className={pill(s.judging === 'auto') + ' text-start p-3'}
           onClick={() => actions.updateSettings({ judging: 'auto' })}
         >
-          <div className="font-display font-extrabold text-sm text-white">
+          <div className="font-display font-extrabold text-base text-white">
             ⚡ حكم تلقائي (الكل يلعب)
           </div>
-          <div className="text-xs font-normal text-slate-400 mt-0.5">
+          <div className="text-[13px] font-normal text-slate-300 mt-0.5">
             من يضغط الجرس يكتب الإجابة والسيرفر يصححها بذكاء.
           </div>
         </button>
@@ -1057,10 +1077,10 @@ function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }
           className={pill(s.judging === 'host') + ' text-start p-3'}
           onClick={() => actions.updateSettings({ judging: 'host' })}
         >
-          <div className="font-display font-extrabold text-sm text-white">
+          <div className="font-display font-extrabold text-base text-white">
             🎤 مع مقدّم (أنت تدير الجلسة)
           </div>
-          <div className="text-xs font-normal text-slate-400 mt-0.5">
+          <div className="text-[13px] font-normal text-slate-300 mt-0.5">
             تظهر لك الإجابة وتحكم صح أو خطأ على إجاباتهم الصوتية.
           </div>
         </button>
@@ -1069,7 +1089,7 @@ function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }
       {/* Who sees the question (presenter mode only) */}
       {s.judging === 'host' && (
         <div className="space-y-1.5">
-          <div className="text-xs font-bold text-slate-400">مين يشوف السؤال؟</div>
+          <div className="text-sm font-bold text-slate-300">مين يشوف السؤال؟</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               id="setting-presenter-reads"
@@ -1078,10 +1098,10 @@ function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }
               className={pill(s.presenterReads) + ' text-start p-3'}
               onClick={() => actions.updateSettings({ presenterReads: true })}
             >
-              <div className="font-display font-extrabold text-sm text-white">
+              <div className="font-display font-extrabold text-base text-white">
                 🤫 المقدّم فقط، ويقرؤه لهم
               </div>
-              <div className="text-xs font-normal text-slate-400 mt-0.5">
+              <div className="text-[13px] font-normal text-slate-300 mt-0.5">
                 ما يظهر السؤال عند أحد غيرك. اللي يضغط الجرس تسكت وتنتظر جوابه.
               </div>
             </button>
@@ -1092,10 +1112,10 @@ function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }
               className={pill(!s.presenterReads) + ' text-start p-3'}
               onClick={() => actions.updateSettings({ presenterReads: false })}
             >
-              <div className="font-display font-extrabold text-sm text-white">
+              <div className="font-display font-extrabold text-base text-white">
                 👀 الكل يقرأ السؤال
               </div>
-              <div className="text-xs font-normal text-slate-400 mt-0.5">
+              <div className="text-[13px] font-normal text-slate-300 mt-0.5">
                 يظهر السؤال على جوالات اللاعبين وشاشة العرض.
               </div>
             </button>
@@ -1106,7 +1126,7 @@ function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }
       {/* Board Size & Answer Seconds */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div className="space-y-1.5">
-          <div className="text-xs font-bold text-slate-400">مقاس اللوحة</div>
+          <div className="text-sm font-bold text-slate-300">مقاس اللوحة</div>
           <div className="flex gap-2">
             {([4, 5, 6] as const).map((n) => (
               <button
@@ -1123,7 +1143,7 @@ function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }
         </div>
 
         <div className="space-y-1.5">
-          <div className="text-xs font-bold text-slate-400">مهلة الإجابة</div>
+          <div className="text-sm font-bold text-slate-300">مهلة الإجابة</div>
           <div className="flex gap-2">
             {ANSWER_SECONDS.map((n) => (
               <button
@@ -1142,7 +1162,7 @@ function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }
       {/* Multi-Select Categories */}
       <div className="space-y-2 pt-1 border-t border-slate-800/80">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-xs font-bold text-slate-300">
+          <span className="text-sm font-bold text-slate-300">
             أنواع وتصنيفات الأسئلة (اختيار متعدد)
           </span>
           <div className="flex items-center gap-2 text-xs">
@@ -1172,10 +1192,10 @@ function OwnerSettings({ state, actions }: { state: RoomView; actions: Actions }
                 key={cat.id}
                 type="button"
                 onClick={() => toggleCategory(cat.id)}
-                className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`px-3.5 py-2.5 rounded-xl border text-sm font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                   active
                     ? 'border-amber-400 bg-amber-500/18 text-amber-200'
-                    : 'border-slate-700 bg-[#091122] text-slate-400 hover:border-slate-500'
+                    : 'border-slate-700 bg-[#091122] text-slate-300 hover:border-slate-500'
                 }`}
               >
                 {active && <Check className="w-3.5 h-3.5 text-amber-400" />}
@@ -1195,7 +1215,7 @@ function GuestSettingsSummary({ state }: { state: RoomView }) {
     (c) => c.label
   );
   return (
-    <div className="studio-card rounded-2xl p-3.5 text-xs text-slate-300 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
+    <div className="studio-card rounded-2xl p-3.5 text-sm text-slate-300 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
       <span>
         الحكم: <b className="text-white">{s.judging === 'auto' ? 'تلقائي' : isOral(state) ? 'المقدّم يقرأ السؤال' : 'مع مقدّم'}</b>
       </span>
@@ -1242,10 +1262,10 @@ function GameScreen({
   const [peekBoardOnMobile, setPeekBoardOnMobile] = useState(false);
   const [inspectBoardOnOver, setInspectBoardOnOver] = useState(false);
 
-  // Reset mobile peek whenever question closes or changes
+  // Reset mobile peek whenever the question moves on (new letter, someone buzzed, result)
   useEffect(() => {
     setPeekBoardOnMobile(false);
-  }, [q?.cellId, g.phase]);
+  }, [q?.cellId, q?.stage, g.phase]);
 
   useEffect(() => {
     if (g.phase !== 'over') setInspectBoardOnOver(false);
@@ -1257,41 +1277,32 @@ function GameScreen({
     !!me && g.phase === 'pick' && (iAmPicker || me.isPresenter || (!picker && me.isOwner));
 
   let banner: ReactNode;
-  let bannerClass = 'bg-[#101B33] border-slate-700 text-slate-200';
+  let bannerClass = 'bg-[#101B33] border-slate-700 text-slate-100';
   if (g.phase === 'pick') {
     if (iAmPicker) {
-      banner = <>👆 دورك يا {me?.name}! اختر حرفاً من اللوحة</>;
-      bannerClass = 'bg-amber-500 border-amber-300 text-[#0B1221]';
-    } else if (me?.isPresenter) {
-      banner = (
-        <>
-          🎤 دور{' '}
-          <b className={TEAM_TEXT[g.turn]}>{picker ? picker.name : teamLabel(g.turn)}</b> — اضغط
-          الحرف الذي يختاره
-        </>
-      );
-      bannerClass = 'bg-amber-500/15 border-amber-400/60 text-amber-100';
+      banner = <>دورك يا {me?.name}! اختر حرف من اللوحة</>;
+      bannerClass = 'bg-amber-400 border-amber-200 text-[#0B1221]';
     } else {
-      banner = picker ? (
-        <>
-          ⏳ دور <b className={TEAM_TEXT[g.turn]}>{picker.name}</b> ({teamLabel(g.turn)}) يختار
-          الحرف…
-        </>
+      const who = <b className={TEAM_TEXT[g.turn]}>{picker ? picker.name : teamLabel(g.turn)}</b>;
+      banner = me?.isPresenter ? (
+        <>الاختيار عند {who}، اضغط الحرف المطلوب</>
       ) : (
-        <>
-          ⏳ دور <b className={TEAM_TEXT[g.turn]}>{teamLabel(g.turn)}</b> لاختيار الحرف…
-        </>
+        <>الاختيار عند {who}</>
       );
-      bannerClass = `bg-[#101B33] ${TEAM_BORDER[g.turn]} text-slate-200`;
+      bannerClass = `bg-[#101B33] ${TEAM_BORDER[g.turn]} text-slate-100`;
     }
   } else if (g.phase === 'over' && g.winner) {
-    banner = <>🏆 حسمها {teamLabel(g.winner)} بمسار متصل!</>;
+    banner = <>حسمها {teamLabel(g.winner)} بمسار متصل!</>;
     bannerClass =
       g.winner === 'green'
-        ? 'bg-emerald-600 border-emerald-400 text-white'
-        : 'bg-orange-600 border-orange-400 text-white';
+        ? 'bg-emerald-700 border-emerald-400 text-white'
+        : 'bg-orange-700 border-orange-400 text-white';
   } else {
-    banner = <>حرف «{q?.letter}» · {q?.categoryLabel}</>;
+    banner = (
+      <>
+        حرف «{q?.letter}» · {q?.categoryLabel}
+      </>
+    );
   }
 
   // On mobile (< lg), hide the board column during an active question unless the player taps "معاينة اللوحة"
@@ -1303,12 +1314,13 @@ function GameScreen({
       <div
         className={`${
           hideBoardOnMobile ? 'hidden lg:flex' : 'flex'
-        } flex-1 min-h-0 flex-col items-center justify-between px-2 sm:px-5 py-2.5 gap-2`}
+        } flex-1 min-h-0 flex-col items-center overflow-y-auto px-2 sm:px-5 pt-3 pb-5 gap-3`}
       >
-        <div className="w-full max-w-2xl flex items-center gap-2">
+        <div className="shrink-0 w-full max-w-2xl flex items-center gap-2">
           <div
-            className={`flex-1 rounded-2xl border px-4 py-2.5 text-center font-display font-black ${
-              display ? 'text-2xl' : 'text-sm sm:text-lg'
+            id="turn-banner"
+            className={`flex-1 rounded-2xl border-2 px-4 py-3 text-center font-display font-black ${
+              display ? 'text-3xl' : 'text-lg sm:text-xl'
             } ${bannerClass}`}
           >
             {banner}
@@ -1318,7 +1330,7 @@ function GameScreen({
             <button
               type="button"
               onClick={() => setPeekBoardOnMobile(false)}
-              className="lg:hidden shrink-0 px-3.5 py-2.5 rounded-2xl bg-amber-500 text-[#0B1221] font-display font-black text-xs cursor-pointer"
+              className="key key-gold lg:hidden shrink-0 px-4 py-3.5 text-sm"
             >
               العودة للسؤال
             </button>
@@ -1326,8 +1338,8 @@ function GameScreen({
         </div>
 
         <div
-          className={`flex-1 min-h-0 w-full flex items-center justify-center ${
-            display ? 'max-w-4xl' : 'max-w-2xl'
+          className={`shrink-0 my-auto lg:my-0 lg:shrink lg:flex-1 lg:min-h-0 w-full flex items-center justify-center ${
+            display ? 'max-w-4xl' : 'max-w-2xl lg:max-w-4xl'
           }`}
         >
           <HexBoard
@@ -1340,27 +1352,39 @@ function GameScreen({
             winner={g.winner}
             editMode={false}
             disabled={!canPick || display}
+            highlightOpen={canPick && !display}
             onCellClick={(cell) => {
               if (cell.owner === 'neutral') actions.pick(cell.id);
             }}
           />
         </div>
 
-        <div className="w-full max-w-2xl flex items-center justify-between gap-2 flex-wrap">
-          {!q && !display && (g.phase !== 'over' || inspectBoardOnOver) && (
+        {g.phase === 'pick' && me && !me.isPresenter && me.seat === 'spectator' && (
+          <JoinTeamCard state={state} actions={actions} />
+        )}
+        {!q && !display && (g.phase !== 'over' || inspectBoardOnOver) && (
+          <div className="shrink-0 w-full max-w-2xl empty:hidden">
             <UndoButton state={state} actions={actions} />
-          )}
-          <ScoreList state={state} />
-          {g.phase === 'over' && inspectBoardOnOver && (
-            <button
-              type="button"
-              onClick={() => setInspectBoardOnOver(false)}
-              className="mx-auto px-5 py-2.5 rounded-xl bg-amber-500 text-[#0B1221] font-display font-black text-sm cursor-pointer"
-            >
-              إظهار بطاقة الفوز والنتائج
-            </button>
-          )}
+          </div>
+        )}
+        {/* On phones the peeked board leaves its room to the buzzer */}
+        <div className={`shrink-0 w-full max-w-2xl ${peekBoardOnMobile ? 'hidden lg:block' : ''}`}>
+          <TeamRosters state={state} pickerId={g.phase === 'pick' ? (picker?.id ?? null) : null} />
         </div>
+        {q && peekBoardOnMobile && me && !me.isPresenter && q.stage !== 'resolved' && (
+          <div className="lg:hidden shrink-0 w-full">
+            <BuzzerDock state={state} actions={actions} clockOffset={clockOffset} />
+          </div>
+        )}
+        {g.phase === 'over' && inspectBoardOnOver && (
+          <button
+            type="button"
+            onClick={() => setInspectBoardOnOver(false)}
+            className="key key-gold shrink-0 px-6 py-3 text-base"
+          >
+            إظهار بطاقة الفوز والنتائج
+          </button>
+        )}
       </div>
 
       {/* Dedicated Question & Buzzer Stage (Side panel on Desktop/TV, clean full view on Mobile) */}
@@ -1387,24 +1411,38 @@ function GameScreen({
   );
 }
 
-function ScoreList({ state }: { state: RoomView }) {
-  const players = [...state.players]
-    .filter((p) => p.seat !== 'spectator' && p.correct > 0)
-    .sort((a, b) => b.correct - a.correct);
-  if (players.length === 0) return null;
-
+/** Who is on each team, who is choosing now, and each player's right answers. */
+function TeamRosters({ state, pickerId }: { state: RoomView; pickerId: string | null }) {
   return (
-    <div className="w-full flex flex-wrap justify-center gap-1.5 pb-1">
-      {players.map((p) => (
-        <span
-          key={p.id}
-          className={`inline-flex items-center gap-1 rounded-full border bg-[#091122]/85 px-2.5 py-0.5 text-xs ${
-            TEAM_BORDER[p.seat as Team]
-          }`}
+    <div className="grid grid-cols-2 gap-2.5">
+      {(['green', 'orange'] as const).map((team) => (
+        <ul
+          key={team}
+          aria-label={team === 'green' ? state.settings.greenName : state.settings.orangeName}
+          className={`rounded-2xl border ${TEAM_BORDER[team]} bg-[#0B1528]/80 p-2 flex flex-wrap content-start gap-1.5`}
         >
-          <span className={`font-bold ${TEAM_TEXT[p.seat as Team]}`}>{p.name}</span>
-          <span className="text-amber-300 font-bold tabular-nums">✓{p.correct}</span>
-        </span>
+          {state.players
+            .filter((p) => p.seat === team)
+            .map((p) => (
+              <li
+                key={p.id}
+                className={`max-w-full inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-sm font-bold ${
+                  p.id === pickerId
+                    ? 'bg-amber-400 text-[#0B1221]'
+                    : p.id === state.me?.id
+                      ? 'bg-slate-100 text-[#0B1221]'
+                      : 'bg-[#1a294a] text-slate-100'
+                } ${p.online ? '' : 'opacity-45'}`}
+              >
+                <span className="truncate">{p.name}</span>
+                {p.correct > 0 && (
+                  <span className="tabular-nums" aria-label={`${p.correct} إجابات صحيحة`}>
+                    ✓{p.correct}
+                  </span>
+                )}
+              </li>
+            ))}
+        </ul>
       ))}
     </div>
   );
@@ -1458,54 +1496,9 @@ function QuestionStage({
   useEffect(() => {
     if (presenter && oral && q.stage === 'answer') navigator.vibrate?.([180, 70, 180]);
   }, [presenter, oral, q.stage]);
-  const mySeat: Seat | null = me?.seat ?? null;
-  const myTeam: Team | null = mySeat === 'green' || mySeat === 'orange' ? mySeat : null;
+  const myTeam: Team | null = !me || me.seat === 'spectator' ? null : me.seat;
   const auto = state.settings.judging === 'auto';
-
-  // Count online players on my team so we know if 1-question cooldown applies
-  const myTeamOnlineCount = myTeam
-    ? state.players.filter((p) => p.seat === myTeam && p.online).length
-    : 0;
-  const onCooldown =
-    !!me &&
-    !!myTeam &&
-    q.stage === 'buzz' &&
-    q.chance === 'first' &&
-    q.cooldownPlayerIds.includes(me.id) &&
-    myTeamOnlineCount >= 2;
-
-  const otherTeamsChance = q.buzzTeam !== null && q.buzzTeam !== myTeam;
-  const { msLeft: retryMsLeft, seconds: retryInSec } = usePreciseTimer(
-    q.stage === 'buzz' && !!me && q.retry?.playerId === me.id ? q.retry.at : null,
-    clockOffset
-  );
-  const retryLocked = retryMsLeft > 0;
-
-  const canBuzz =
-    !display &&
-    !!me &&
-    !presenter &&
-    !!myTeam &&
-    q.stage === 'buzz' &&
-    !onCooldown &&
-    !otherTeamsChance &&
-    !retryLocked;
   const iAmAnswering = !!me && q.stage === 'answer' && q.answeringPlayerId === me.id;
-
-  // Spacebar shortcut on desktop to buzz when eligible
-  useEffect(() => {
-    if (!canBuzz || reading) return;
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        actions.buzz();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [canBuzz, reading, actions]);
 
   const maxTimerSec =
     q.stage === 'buzz'
@@ -1521,10 +1514,10 @@ function QuestionStage({
   return (
     <section
       aria-label={`سؤال حرف ${q.letter}`}
-      className="flex-1 lg:flex-none lg:w-[460px] xl:w-[500px] lg:border-s border-slate-800/90 bg-[#0C162B]/95 flex flex-col justify-between overflow-y-auto"
+      className="flex-1 min-h-0 lg:flex-none lg:w-[460px] xl:w-[500px] lg:border-s border-slate-800/90 bg-[#0C162B]/95 flex flex-col"
     >
       {/* Top Progress Bar */}
-      <div className="h-1.5 w-full bg-slate-800/90 shrink-0">
+      <div className="h-2 w-full bg-slate-800/90 shrink-0">
         {seconds !== null && !reading && (
           <div
             className={`h-full transition-all duration-150 ${
@@ -1541,18 +1534,18 @@ function QuestionStage({
         )}
       </div>
 
-      <div className="flex-1 p-4 sm:p-6 flex flex-col justify-between gap-5 max-w-xl w-full mx-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 short:py-2.5 flex flex-col gap-4 short:gap-2.5 max-w-xl w-full mx-auto">
         {/* Top Meta Bar: Letter Hex + Category + Timer + Mobile Peek Board */}
-        <div className="flex items-center justify-between gap-3">
+        <div className="shrink-0 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-12 h-12 sm:w-14 sm:h-14 shrink-0 rounded-2xl bg-amber-500 text-[#0B1221] font-display font-black text-2xl sm:text-3xl flex items-center justify-center shadow-lg">
+            <div className="hex w-14 h-16 short:w-10 short:h-[2.9rem] shrink-0 bg-amber-400 text-[#0B1221] font-display font-black text-3xl short:text-xl flex items-center justify-center">
               {q.letter}
             </div>
             <div className="min-w-0">
-              <div className="font-display font-black text-base sm:text-lg text-white">
-                سؤال بحرف «{q.letter}»
+              <div className="font-display font-black text-lg text-white truncate">
+                حرف «{q.letter}»
               </div>
-              <div className="text-xs text-slate-400 truncate">{q.categoryLabel}</div>
+              <div className="text-sm text-slate-300 truncate">{q.categoryLabel}</div>
             </div>
           </div>
 
@@ -1561,7 +1554,7 @@ function QuestionStage({
               <button
                 type="button"
                 onClick={onPeekBoard}
-                className="lg:hidden px-3 py-2 rounded-xl bg-[#162443] border border-slate-700 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                className="key lg:hidden px-3.5 h-11 text-sm"
               >
                 <MapIcon className="w-3.5 h-3.5 text-amber-300" />
                 <span>اللوحة</span>
@@ -1569,13 +1562,13 @@ function QuestionStage({
             )}
             {seconds !== null && !reading && (
               <div
-                className={`rounded-xl border px-3 py-1.5 font-display font-black text-xl tabular-nums ${
+                className={`min-w-16 h-11 rounded-xl border-2 px-3 font-display font-black text-2xl tabular-nums flex items-center justify-center ${
                   seconds <= 4
                     ? 'border-rose-500/70 bg-rose-500/12 text-rose-300'
                     : 'border-slate-700 bg-[#091122] text-amber-300'
                 }`}
               >
-                {seconds}ث
+                {seconds}
               </div>
             )}
           </div>
@@ -1588,7 +1581,7 @@ function QuestionStage({
             <div
               id="presenter-hush"
               role="alert"
-              className={`animate-modal-enter rounded-3xl px-4 py-5 text-center text-white ${TEAM_BG[q.answeringTeam]}`}
+              className={`animate-modal-enter rounded-3xl px-4 py-4 short:py-2.5 text-center text-white ${TEAM_BG[q.answeringTeam]}`}
             >
               <div className="font-display font-black text-3xl">🤫 اسكت!</div>
               <div className="font-display font-bold text-lg mt-1">
@@ -1598,10 +1591,10 @@ function QuestionStage({
           )}
 
           {q.text !== null ? (
-            <div className="studio-card rounded-3xl p-5 sm:p-6">
+            <div className="studio-card rounded-3xl p-5 sm:p-6 short:p-4">
               <p
                 className={`font-display font-extrabold text-white leading-relaxed text-center [text-wrap:balance] ${
-                  display ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'
+                  display ? 'text-3xl sm:text-4xl' : 'text-xl sm:text-2xl short:text-lg short:leading-snug'
                 }`}
               >
                 {q.text}
@@ -1615,81 +1608,88 @@ function QuestionStage({
                 chanceTeamName={q.buzzTeam ? teamLabel(q.buzzTeam) : ''}
                 myTurn={q.stage === 'answer' ? iAmAnswering : !!myTeam && q.buzzTeam === myTeam}
                 presenterOffline={presenterOffline}
+                answeringName={q.answeringName}
+                answeringTeam={q.answeringTeam}
                 display={display}
               />
             )
           )}
 
           {/* Stage Status Banner */}
-          {!(presenter && oral) && q.stage === 'answer' && q.answeringTeam && (
+          {!oral && q.stage === 'answer' && q.answeringTeam && (
             <div
-              className={`rounded-2xl border px-4 py-3 text-center text-sm sm:text-base font-bold ${
+              className={`rounded-2xl border px-4 py-3 text-center text-lg font-bold ${
                 q.answeringTeam === 'green'
                   ? 'bg-emerald-500/12 border-emerald-400/50 text-emerald-200'
                   : 'bg-orange-500/12 border-orange-400/50 text-orange-200'
               }`}
             >
-              🔔 ضغط الجرس: <b>{q.answeringName}</b> ({teamLabel(q.answeringTeam)})
+              الجواب عند <b>{q.answeringName}</b> ({teamLabel(q.answeringTeam)})
             </div>
           )}
 
-          {q.stage === 'buzz' && q.chance !== 'first' && (
+          {q.text !== null && q.stage === 'buzz' && q.chance !== 'first' && (
             <div
               id="chance-banner"
-              className="rounded-2xl border border-amber-400/50 bg-amber-500/12 px-4 py-3 text-center text-sm sm:text-base font-bold text-amber-200"
+              className="rounded-2xl border border-amber-400/50 bg-amber-500/12 px-4 py-3 text-center text-lg font-bold text-amber-200"
             >
               {q.chance === 'second' && q.buzzTeam ? (
                 <>
-                  🔔 الفرصة الحين لـ <b>{teamLabel(q.buzzTeam)}</b>
+                  الفرصة الحين لـ <b>{teamLabel(q.buzzTeam)}</b>
                 </>
               ) : (
-                <>🔓 الوقت مفتوح للكل! أول واحد يضغط يجاوب</>
+                <>الوقت مفتوح للكل! أول واحد يضغط يجاوب</>
               )}
             </div>
           )}
 
-          {/* Resolved Verdict + Revealed Answer + Revealed Wrong Attempts */}
+          {/* Resolved verdict, and who picks next */}
           {q.stage === 'resolved' && q.result && (
-            <div className="space-y-3 animate-modal-enter">
-              {q.result.winner ? (
-                <div
-                  className={`rounded-2xl border px-4 py-3.5 font-display font-black text-center text-base sm:text-lg ${
-                    q.result.winner === 'green'
-                      ? 'bg-emerald-500/18 border-emerald-400 text-emerald-200'
-                      : 'bg-orange-500/18 border-orange-400 text-orange-200'
-                  }`}
-                >
-                  ✓ {q.result.byName ? `${q.result.byName} أجاب صح!` : 'إجابة صحيحة!'} — الخلية
-                  لصالح {teamLabel(q.result.winner)}
-                </div>
-              ) : (
-                <div className="rounded-2xl border border-slate-700 bg-slate-800/60 px-4 py-3.5 font-display font-bold text-center text-slate-200 text-sm sm:text-base">
-                  {q.result.reason === 'skipped'
-                    ? 'تم تخطي السؤال'
+            <div
+              id="verdict"
+              className={`animate-modal-enter rounded-3xl px-4 py-5 text-center text-white ${
+                q.result.winner ? TEAM_BG[q.result.winner] : 'bg-[#22335a]'
+              }`}
+            >
+              <p className="font-display font-black text-2xl sm:text-3xl [text-wrap:balance]">
+                {q.result.winner
+                  ? `صح! الحرف لـ ${teamLabel(q.result.winner)}`
+                  : q.result.reason === 'skipped'
+                    ? 'تخطينا السؤال'
                     : q.result.reason === 'timeout'
-                      ? 'انتهى الوقت دون إجابة صحيحة'
-                      : 'لم ينجح الفريقان في الإجابة'}{' '}
-                  · سيتغير حرف الخلية تلقائياً
-                </div>
+                      ? 'خلص الوقت بدون جواب صحيح'
+                      : 'ما أحد جاوب صح'}
+              </p>
+              {!g.winner && (
+                <p className="mt-1.5 text-base font-bold">
+                  {q.result.winner ? (
+                    <>الاختيار يبقى عند {q.result.byName ?? teamLabel(q.result.winner)}</>
+                  ) : (
+                    <>
+                      يتغير حرف الخلية، والاختيار ينتقل لـ{' '}
+                      {teamLabel(g.turn === 'green' ? 'orange' : 'green')}
+                    </>
+                  )}
+                </p>
               )}
             </div>
           )}
 
-          {(presenter || q.stage === 'resolved') && q.answer && (
-            <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-center">
-              <div className="text-xs text-amber-200/80">الإجابة الصحيحة</div>
-              <div className="font-display font-black text-2xl text-amber-300 mt-0.5">
+          {q.stage === 'resolved' && q.answer && (
+            <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 short:py-2 text-center">
+              <div className="text-sm text-amber-100">الإجابة الصحيحة</div>
+              <div className="font-display font-black text-3xl short:text-2xl text-amber-300 [text-wrap:balance]">
                 {q.answer}
               </div>
-              {presenter && q.hint && q.stage !== 'resolved' && (
-                <div className="text-xs text-slate-300 mt-1">تلميح للمقدّم: {q.hint}</div>
-              )}
             </div>
+          )}
+          {presenter && q.hint && q.stage !== 'resolved' && (
+            <p className="text-center text-sm text-slate-300">تلميح لك: {q.hint}</p>
           )}
 
           {q.wrongGuesses.length > 0 && (
             <div className="space-y-1.5">
-              <div className="text-[11px] text-slate-400 text-center">محاولات خاطئة</div>
+              <div className="text-sm text-slate-300 text-center">محاولات خاطئة</div>
               {q.wrongGuesses.map((w, i) => (
                 <div
                   key={i}
@@ -1704,28 +1704,31 @@ function QuestionStage({
           )}
         </div>
 
-        {/* Bottom Interactive Controls Area */}
-        <div className="space-y-3">
+      </div>
+
+      {/* Always on screen: the presenter's controls or the player's buzzer */}
+      <div className="shrink-0 border-t border-slate-800 bg-[#0A1224] px-4 pt-3 short:pt-2 pb-5 has-[>div:empty]:hidden">
+        <div className="max-w-xl mx-auto space-y-3">
           {/* 1. Presenter Clean Controls (No duplicate buttons!) */}
           {presenter && q.stage !== 'resolved' && (
-            <div className="studio-card rounded-2xl border border-amber-500/35 p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 min-h-8">
-                <span className="text-xs font-bold text-amber-200">🎤 لوحة حكم المقدّم</span>
-                <UndoButton state={state} actions={actions} compact />
-              </div>
+            <div className="space-y-3 short:space-y-2">
+              <p id="presenter-answer" className="text-center font-bold text-slate-200">
+                الجواب:{' '}
+                <span className="font-display font-black text-2xl text-amber-300">{q.answer}</span>
+              </p>
 
               {q.stage === 'ready' && (
                 <button
                   id="presenter-start-reading-btn"
                   type="button"
                   onClick={() => actions.startReading()}
-                  className="w-full rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-[0.98] py-4 font-display font-black text-[#0B1221] cursor-pointer transition-transform"
+                  className="key key-gold flex-col gap-0 w-full py-4 short:py-2.5"
                 >
-                  <span className="flex items-center justify-center gap-2 text-xl">
+                  <span className="flex items-center justify-center gap-2 text-2xl">
                     <Mic className="w-6 h-6" />
                     <span>ابدأ القراءة</span>
                   </span>
-                  <span className="block text-xs font-bold mt-0.5">يفتح الجرس للفريقين معاً</span>
+                  <span className="block text-sm font-bold">يفتح الجرس للفريقين معاً</span>
                 </button>
               )}
 
@@ -1734,13 +1737,13 @@ function QuestionStage({
                   id="presenter-open-all-btn"
                   type="button"
                   onClick={() => actions.openToAll()}
-                  className="w-full rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-[0.98] py-3.5 px-3 font-display font-black text-[#0B1221] cursor-pointer transition-transform"
+                  className="key key-gold flex-col gap-0 w-full py-3 px-3 short:py-1.5"
                 >
                   <span className="flex items-center justify-center gap-2 text-lg">
                     <LockOpen className="w-5 h-5" />
                     <span>افتح الوقت للكل الحين</span>
                   </span>
-                  <span className="block text-xs font-bold mt-0.5">
+                  <span className="block text-sm font-bold">
                     إذا {teamLabel(q.buzzTeam)} ما يبون يجاوبون
                   </span>
                 </button>
@@ -1751,17 +1754,17 @@ function QuestionStage({
                   <button
                     type="button"
                     onClick={() => actions.judge(true, q.answeringTeam ?? undefined)}
-                    className="rounded-xl bg-emerald-600 hover:bg-emerald-500 py-3.5 font-display font-black text-base text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="key key-green py-5 short:py-3 text-2xl"
                   >
-                    <Check className="w-5 h-5" />
-                    <span>صح {q.answeringName ? `(${q.answeringName})` : ''}</span>
+                    <Check className="w-7 h-7" strokeWidth={3} />
+                    <span>صح</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => actions.judge(false, q.answeringTeam ?? undefined)}
-                    className="rounded-xl bg-rose-600 hover:bg-rose-500 py-3.5 font-display font-black text-base text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="key key-red py-5 short:py-3 text-2xl"
                   >
-                    <X className="w-5 h-5" />
+                    <X className="w-7 h-7" strokeWidth={3} />
                     <span>خطأ</span>
                   </button>
                 </div>
@@ -1770,18 +1773,26 @@ function QuestionStage({
                   <button
                     type="button"
                     onClick={() => actions.judge(true, 'green')}
-                    className="rounded-xl bg-emerald-600 hover:bg-emerald-500 py-3.5 font-display font-black text-sm sm:text-base text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    data-award="green"
+                    className="key key-green flex-col gap-0 min-w-0 px-2 py-2.5 short:py-1.5"
                   >
-                    <Check className="w-4 h-4" />
-                    <span className="truncate">نقطة لـ {greenName}</span>
+                    <span className="flex items-center gap-1.5 text-xl">
+                      <Check className="w-5 h-5" strokeWidth={3} />
+                      صح
+                    </span>
+                    <span className="max-w-full truncate text-sm font-bold">{greenName}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => actions.judge(true, 'orange')}
-                    className="rounded-xl bg-orange-600 hover:bg-orange-500 py-3.5 font-display font-black text-sm sm:text-base text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    data-award="orange"
+                    className="key key-orange flex-col gap-0 min-w-0 px-2 py-2.5 short:py-1.5"
                   >
-                    <Check className="w-4 h-4" />
-                    <span className="truncate">نقطة لـ {orangeName}</span>
+                    <span className="flex items-center gap-1.5 text-xl">
+                      <Check className="w-5 h-5" strokeWidth={3} />
+                      صح
+                    </span>
+                    <span className="max-w-full truncate text-sm font-bold">{orangeName}</span>
                   </button>
                 </div>
               )}
@@ -1791,7 +1802,7 @@ function QuestionStage({
                   <button
                     type="button"
                     onClick={() => actions.swap()}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#162443] border border-slate-600 hover:border-amber-400 py-2.5 text-xs font-bold text-slate-200 cursor-pointer"
+                    className="key flex-1 py-3 short:py-2 text-sm"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     <span>سؤال بديل</span>
@@ -1800,110 +1811,41 @@ function QuestionStage({
                 <button
                   type="button"
                   onClick={() => actions.skip()}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#162443] border border-slate-600 hover:border-slate-400 py-2.5 text-xs font-bold text-slate-200 cursor-pointer"
+                  className="key flex-1 py-3 short:py-2 text-sm"
                 >
                   <SkipForward className="w-3.5 h-3.5" />
-                  <span>تخطي وتغيير الحرف</span>
+                  <span>تخطي السؤال</span>
                 </button>
               </div>
+              <UndoButton state={state} actions={actions} />
             </div>
           )}
 
           {q.stage === 'resolved' && <UndoButton state={state} actions={actions} />}
 
-          {/* 2. Reading Lock / Buzzer / 1-Question Cooldown */}
-          {!display && !presenter && !!myTeam && q.stage === 'ready' && (
-            <div className="w-full rounded-2xl bg-[#13203B] border border-slate-700 py-6 px-4 text-center select-none font-display font-black text-xl text-slate-300">
-              🔒 الجرس مقفل حتى يبدأ المقدّم
-            </div>
-          )}
-          {!display && !presenter && q.stage === 'buzz' && (
-            <>
-              {reading ? (
-                <div className="w-full rounded-2xl bg-[#13203B] border border-slate-700 py-5 px-4 text-center space-y-1 select-none">
-                  <div className="font-display font-black text-xl text-white">
-                    📖 اقرأ السؤال جيداً…
-                  </div>
-                  <div className="text-sm font-bold text-sky-300 tabular-nums">
-                    يفتح الجرس للجميع بعد {openInSec ?? 1} ثانية
-                  </div>
-                </div>
-              ) : onCooldown ? (
-                <div className="w-full rounded-2xl bg-[#13203B] border border-amber-400/35 py-4 px-4 text-center space-y-1">
-                  <div className="inline-flex items-center gap-1.5 font-display font-extrabold text-base text-amber-300">
-                    <PauseCircle className="w-5 h-5" />
-                    <span>استراحة لسؤال واحد — الفرصة لزملائك!</span>
-                  </div>
-                  <p className="text-xs text-slate-400">
-                    ضغطت الجرس في السؤال السابق لفريقك؛ يعود الجرس لك في السؤال القادم.
-                  </p>
-                </div>
-              ) : myTeam && otherTeamsChance ? (
-                <div className="w-full rounded-2xl bg-[#13203B] border border-slate-700 py-5 px-4 text-center space-y-1 select-none">
-                  <div className="font-display font-black text-lg text-slate-200">
-                    🔒 الفرصة للفريق الثاني
-                  </div>
-                  <p className="text-xs text-slate-400">بعدها ينفتح الوقت للكل، خلك جاهز.</p>
-                </div>
-              ) : retryLocked ? (
-                <div className="w-full rounded-2xl bg-[#13203B] border border-slate-700 py-6 px-4 text-center select-none font-display font-black text-lg text-slate-300 tabular-nums">
-                  توّك جاوبت، يرجع لك الجرس بعد {retryInSec}
-                </div>
-              ) : canBuzz ? (
-                <button
-                  id="online-buzzer-btn"
-                  type="button"
-                  onClick={() => actions.buzz()}
-                  className={`w-full rounded-2xl ${
-                    mySeat === 'green'
-                      ? 'bg-emerald-500 hover:bg-emerald-400 shadow-[0_14px_34px_rgba(16,185,129,0.35)]'
-                      : 'bg-orange-500 hover:bg-orange-400 shadow-[0_14px_34px_rgba(249,115,22,0.35)]'
-                  } active:scale-[0.98] py-6 font-display font-black text-2xl sm:text-3xl text-white flex items-center justify-center gap-3 transition-transform cursor-pointer`}
-                >
-                  <Bell className="w-8 h-8" />
-                  <span>اضغط الجرس!</span>
-                </button>
-              ) : null}
-            </>
+          {/* 2. The player's buzzer (or the way onto a team) */}
+          {me && !presenter && !display && q.stage !== 'resolved' && (
+            <BuzzerDock state={state} actions={actions} clockOffset={clockOffset} />
           )}
 
           {/* 3. Display Screen Reading / Open Buzzer Indicator */}
           {display && q.stage === 'buzz' && (
             <div className="rounded-2xl bg-[#13203B] border border-slate-700 py-4 text-center font-display font-black text-xl">
               {reading ? (
-                <span className="text-sky-300">📖 قراءة السؤال… يفتح الجرس بعد {openInSec}ث</span>
+                <span className="text-sky-300">قراءة السؤال… يفتح الجرس بعد {openInSec}ث</span>
               ) : (
-                <span className="text-emerald-300">🔔 الجرس مفتوح على جوالات اللاعبين!</span>
+                <span className="text-emerald-300">الجرس مفتوح على جوالات اللاعبين</span>
               )}
             </div>
           )}
 
-          {/* 4. Typed Answer Box (Auto Mode) */}
-          {auto && iAmAnswering && (
-            <AnswerBox
-              key={`${q.cellId}-${q.chance}`}
-              letter={q.letter}
-              onSubmit={actions.answer}
-            />
-          )}
-
-          {auto &&
-            !iAmAnswering &&
-            !display &&
-            !presenter &&
-            q.stage === 'answer' && (
-              <p className="text-center text-slate-400 text-sm py-2">
-                ✍️ بانتظار كتابة الإجابة قبل انتهاء الوقت…
-              </p>
-            )}
-
-          {/* 5. Fair Two-Team Consent Question Swap in Auto Mode */}
+          {/* 4. Fair Two-Team Consent Question Swap in Auto Mode */}
           {auto && !presenter && !display && myTeam && q.canSwap && (
             <button
               type="button"
               onClick={() => actions.swap()}
               disabled={myTeamVotedSwap}
-              className={`w-full rounded-xl border py-2.5 px-3 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              className={`w-full rounded-xl border py-3 short:py-2 px-3 text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                 otherTeamVotedSwap && !myTeamVotedSwap
                   ? 'border-amber-400 bg-amber-500/15 text-amber-200'
                   : myTeamVotedSwap
@@ -1934,6 +1876,8 @@ function ListenCard({
   chanceTeamName,
   myTurn,
   presenterOffline,
+  answeringName,
+  answeringTeam,
   display,
 }: {
   stage: Exclude<QuestionStageName, 'resolved'>;
@@ -1942,6 +1886,8 @@ function ListenCard({
   /** This player buzzed and is answering, or their team has the second chance. */
   myTurn: boolean;
   presenterOffline: boolean;
+  answeringName: string | null;
+  answeringTeam: Team | null;
   display: boolean;
 }) {
   let title = 'اسمعوا المقدّم زين';
@@ -1953,12 +1899,12 @@ function ListenCard({
     title = 'المقدّم يجهّز السؤال';
     note = 'السؤال يظهر عنده بس، وبيقرؤه عليكم الحين.';
   } else if (stage === 'answer') {
-    title = myTurn ? 'جاوب بصوتك الحين!' : 'سكوت، ننتظر الجواب';
+    title = myTurn ? 'جاوب بصوتك الحين!' : `الجواب عند ${answeringName}`;
     note = myTurn
       ? 'المقدّم ساكت وينتظر جوابك.'
       : chance === 'first'
-        ? 'إذا أخطأ، تجي الفرصة للفريق الثاني.'
-        : 'إذا أخطأ، يرجع الوقت مفتوح للكل.';
+        ? 'سكوت! لو كان الجواب خطأ، تجي الفرصة للفريق الثاني.'
+        : 'سكوت! لو كان الجواب خطأ، يرجع الوقت مفتوح للكل.';
   } else if (chance === 'second') {
     title = 'المقدّم يعيد السؤال كامل';
     note = myTurn
@@ -1978,31 +1924,25 @@ function ListenCard({
     <div
       id="listen-card"
       role="status"
-      className="studio-card rounded-3xl p-6 sm:p-8 text-center flex flex-col items-center gap-3"
+      className={`rounded-3xl p-6 sm:p-8 short:p-4 text-center flex flex-col items-center gap-3 short:gap-1.5 ${
+        answeringTeam && !presenterOffline ? `text-white ${TEAM_BG[answeringTeam]}` : 'studio-card'
+      }`}
     >
-      <div className="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-400/50 text-amber-300 flex items-center justify-center">
-        <Icon className="w-8 h-8" />
+      <div className="hex w-16 h-[4.6rem] short:hidden bg-amber-400 text-[#0B1221] flex items-center justify-center">
+        <Icon className="w-1/2 h-1/2" />
       </div>
       <p
-        className={`font-display font-black text-white ${display ? 'text-3xl sm:text-4xl' : 'text-2xl'}`}
+        className={`font-display font-black text-white [text-wrap:balance] ${display ? 'text-4xl' : 'text-3xl short:text-2xl'}`}
       >
         {title}
       </p>
-      <p className={`text-slate-300 ${display ? 'text-xl' : 'text-sm sm:text-base'}`}>{note}</p>
+      <p className={`text-slate-100 [text-wrap:balance] ${display ? 'text-xl' : 'text-base'}`}>{note}</p>
     </div>
   );
 }
 
 /** Presenter only: takes back the last step (verdict, letter, skip…). Renders nothing when there is none. */
-function UndoButton({
-  state,
-  actions,
-  compact = false,
-}: {
-  state: RoomView;
-  actions: Actions;
-  compact?: boolean;
-}) {
+function UndoButton({ state, actions }: { state: RoomView; actions: Actions }) {
   const step = state.game?.undo;
   if (!step || !state.me?.isPresenter) return null;
   return (
@@ -2010,61 +1950,11 @@ function UndoButton({
       type="button"
       data-undo
       onClick={() => actions.undo(step.id)}
-      className={`rounded-xl bg-sky-500/15 border border-sky-400/60 hover:bg-sky-500/25 px-3 font-display font-black text-sky-100 inline-flex items-center justify-center gap-2 cursor-pointer ${
-        compact ? 'min-h-11 text-xs' : 'w-full py-3 text-sm'
-      }`}
+      className="key w-full px-3 py-3 short:py-2 text-sm text-sky-50 [--face:#1b5a86] [--edge:#0e3552]"
     >
-      <Undo2 className="w-4 h-4" />
+      <Undo2 className="w-5 h-5" />
       <span>تراجع عن: {step.label}</span>
     </button>
-  );
-}
-
-function AnswerBox({
-  letter,
-  onSubmit,
-}: {
-  letter: string;
-  onSubmit: (text: string) => Promise<boolean>;
-}) {
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!text.trim() || busy) return;
-    setBusy(true);
-    const ok = await onSubmit(text.trim());
-    if (!ok) setBusy(false);
-  };
-
-  return (
-    <form onSubmit={submit} className="space-y-2.5">
-      <p className="text-center text-amber-300 font-display font-black text-base sm:text-lg">
-        {`✍️ دورك! اكتب الإجابة بحرف «${letter}»`}
-      </p>
-      <div className="flex gap-2">
-        <input
-          id="online-answer-input"
-          autoFocus
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          maxLength={60}
-          enterKeyHint="send"
-          autoComplete="off"
-          placeholder={`الإجابة بحرف «${letter}»...`}
-          className="flex-1 min-w-0 rounded-2xl bg-[#091122] border-2 border-amber-400 outline-none px-4 py-3.5 text-lg font-bold text-white"
-        />
-        <button
-          id="online-answer-submit-btn"
-          type="submit"
-          disabled={busy || !text.trim()}
-          className="shrink-0 rounded-2xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 px-6 font-display font-black text-lg text-[#0B1221] cursor-pointer"
-        >
-          إرسال
-        </button>
-      </div>
-    </form>
   );
 }
 
@@ -2238,7 +2128,7 @@ function RoundOver({
         <button
           type="button"
           onClick={onInspectBoard}
-          className="w-full py-2.5 rounded-xl bg-[#13203B] border border-slate-700 hover:border-slate-500 text-xs font-bold text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          className="key w-full py-3 text-sm"
         >
           <Eye className="w-4 h-4 text-amber-300" />
           <span>مشاهدة مسار الفوز على اللوحة</span>
@@ -2251,7 +2141,7 @@ function RoundOver({
             <button
               type="button"
               onClick={() => actions.start()}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-500 hover:bg-amber-400 py-3.5 font-display font-black text-base text-[#0B1221] cursor-pointer"
+              className="key key-gold flex-1 py-3.5 text-lg"
             >
               <Play className="w-5 h-5 fill-current" />
               <span>جولة جديدة</span>
@@ -2259,7 +2149,7 @@ function RoundOver({
             <button
               type="button"
               onClick={() => actions.toLobby()}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#162443] border border-slate-600 hover:border-amber-400 py-3.5 font-display font-bold text-sm text-white cursor-pointer"
+              className="key flex-1 py-3.5 text-base"
             >
               <RotateCcw className="w-4 h-4" />
               <span>العودة للوبي</span>

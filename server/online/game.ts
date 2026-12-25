@@ -51,9 +51,6 @@ export interface Contestant {
   correct: number;
 }
 
-export type OnlineRosters = Record<Team, Contestant[]>;
-const EMPTY_ROSTERS: OnlineRosters = { green: [], orange: [] };
-
 interface ActiveQuestion {
   cellId: string;
   question: TriviaQuestion;
@@ -71,11 +68,9 @@ interface ActiveQuestion {
   openUntil: number | null;
   wrongGuesses: WrongGuess[];
   result: QuestionResult | null;
-  cooldownPlayerIds: string[];
   swapVotes: { green: boolean; orange: boolean };
   swapped: boolean;
   nextTurn: Team;
-  rosters: OnlineRosters;
 }
 
 /** Everything a presenter's step can change. Values are replaced or copied, never shared and mutated. */
@@ -89,7 +84,7 @@ type Undoable = Pick<
   | 'winner'
   | 'winningPath'
   | 'pickCounts'
-  | 'lastBuzzerByTeam'
+  | 'holderId'
   | 'roundStats'
 >;
 
@@ -121,8 +116,8 @@ export interface Game {
   usedIds: Set<string>;
   /** How many letters each team has picked; rotates the picker through the team's players. */
   pickCounts: { green: number; orange: number };
-  /** Tracks who buzzed on the immediately preceding question for each team (1-question cooldown). */
-  lastBuzzerByTeam: Record<Team, string | null>;
+  /** The player whose right answer won the last letter: they keep the pick. null: the team's rotation decides. */
+  holderId: string | null;
   roundStats: { green: OnlineTeamStats; orange: OnlineTeamStats };
   /** Presenter mode: steps that can be taken back, latest last. */
   undoSteps: UndoStep[];
@@ -165,7 +160,7 @@ export function newGame(opts: GameOptions, previous?: Game | null): Game {
     winningPath: null,
     usedIds,
     pickCounts: previous ? { ...previous.pickCounts } : { green: 0, orange: 0 },
-    lastBuzzerByTeam: { green: null, orange: null },
+    holderId: null,
     roundStats: {
       green: { correct: 0, wrong: 0 },
       orange: { correct: 0, wrong: 0 },
@@ -190,7 +185,7 @@ function snapshot(g: Game): Undoable {
     winner: g.winner,
     winningPath: g.winningPath,
     pickCounts: { ...g.pickCounts },
-    lastBuzzerByTeam: { ...g.lastBuzzerByTeam },
+    holderId: g.holderId,
     roundStats: { green: { ...g.roundStats.green }, orange: { ...g.roundStats.orange } },
   };
 }
@@ -232,25 +227,11 @@ function drawQuestion(g: Game, letter: string): TriviaQuestion | null {
   return q;
 }
 
-function computeCooldownIds(g: Game, rosters: OnlineRosters): string[] {
-  const ids: string[] = [];
-  for (const team of ['green', 'orange'] as const) {
-    const lastId = g.lastBuzzerByTeam[team];
-    const teamPlayers = rosters[team];
-    if (lastId && teamPlayers.length >= 2 && teamPlayers.some((p) => p.id === lastId)) {
-      ids.push(lastId);
-    }
-  }
-  return ids;
-}
-
 function setQuestion(
   g: Game,
   cellId: string,
   question: TriviaQuestion,
   now: number,
-  cooldownPlayerIds: string[],
-  rosters: OnlineRosters,
   swapped = false
 ) {
   // When the presenter reads aloud, nothing runs until they say they are starting (startReading).
@@ -271,25 +252,15 @@ function setQuestion(
     openUntil: null,
     wrongGuesses: [],
     result: null,
-    cooldownPlayerIds,
     swapVotes: { green: false, orange: false },
     swapped,
     nextTurn: other(g.turn),
-    rosters,
   };
   g.phase = 'question';
 }
 
-/**
- * Opens a letter. Everyone on both teams may buzz once reading time finishes,
- * except a player on 1-question cooldown when their team has 2+ online players.
- */
-export function pickCell(
-  g: Game,
-  cellId: string,
-  now: number,
-  rosters: OnlineRosters = EMPTY_ROSTERS
-): Result {
+/** Opens a letter. Everyone on both teams may buzz once reading time finishes. */
+export function pickCell(g: Game, cellId: string, now: number): Result {
   if (g.phase !== 'pick') return { error: 'انتظر انتهاء السؤال الحالي' };
   const cell = g.cells.find((c) => c.id === cellId);
   if (!cell) return { error: 'خلية غير موجودة' };
@@ -298,11 +269,9 @@ export function pickCell(
   if (!question) return { error: 'ما فيه أسئلة لهذا الحرف' };
 
   remember(g, 'اختيار الحرف', now);
-  const cooldownIds = computeCooldownIds(g, rosters);
-  // Consume cooldowns now so nobody stays locked out for more than 1 question
-  g.lastBuzzerByTeam = { green: null, orange: null };
-  g.pickCounts[g.turn] += 1;
-  setQuestion(g, cellId, question, now, cooldownIds, rosters, false);
+  // A held pick doesn't use up a teammate's place in the rotation
+  if (!g.holderId) g.pickCounts[g.turn] += 1;
+  setQuestion(g, cellId, question, now);
   return ok;
 }
 
@@ -324,7 +293,7 @@ export function swapQuestion(g: Game, now: number): Result {
   const question = drawQuestion(g, cell.letter);
   if (!question) return { error: 'ما فيه سؤال بديل' };
   remember(g, 'تبديل السؤال', now);
-  setQuestion(g, cell.id, question, now, g.q.cooldownPlayerIds, g.q.rosters, true);
+  setQuestion(g, cell.id, question, now, true);
   return ok;
 }
 
@@ -347,22 +316,16 @@ export function voteSwap(g: Game, player: Contestant, now: number): Result {
   return ok;
 }
 
-export function buzz(g: Game, player: Contestant, now: number, rosters?: OnlineRosters): Result {
+export function buzz(g: Game, player: Contestant, now: number): Result {
   if (g.q?.stage === 'ready') return { error: 'انتظر المقدم يبدأ القراءة' };
   if (!g.q || g.q.stage !== 'buzz') return { error: 'الجرس مقفل' };
   if (player.seat === 'spectator') return { error: 'انضم لفريق عشان تضغط الجرس' };
-  if (rosters) g.q.rosters = rosters;
 
   if (g.q.buzzTeam && g.q.buzzTeam !== player.seat) return { error: 'الفرصة الحين للفريق الثاني' };
   if (g.q.retry?.playerId === player.id && now < g.q.retry.at - BUZZ_OPEN_GRACE_MS) {
     return { error: 'توّك جاوبت، انتظر لحظة' };
   }
 
-  const liveTeamCount = g.q.rosters[player.seat].length;
-  // Enforce 1-question cooldown only on the first chance, and only if at least one other teammate is currently online
-  if (g.q.chance === 'first' && g.q.cooldownPlayerIds.includes(player.id) && liveTeamCount >= 2) {
-    return { error: 'أنت في استراحة هذا السؤال لإعطاء فرصة لزملائك!' };
-  }
   if (now < g.q.buzzOpensAt - BUZZ_OPEN_GRACE_MS) return { error: 'انتظر يفتح الجرس' };
 
   g.q.stage = 'answer';
@@ -370,8 +333,6 @@ export function buzz(g: Game, player: Contestant, now: number, rosters?: OnlineR
   g.q.answeringPlayerId = player.id;
   g.q.answeringName = player.name;
   g.q.deadline = now + g.answerSeconds * 1000;
-  // Later chances are not a race, so only winning the first one costs a rest
-  if (g.q.chance === 'first') g.lastBuzzerByTeam[player.seat] = player.id;
   return ok;
 }
 
@@ -389,8 +350,9 @@ function resolve(
 
   if (winner) {
     g.roundStats[winner].correct += 1;
-    // The team that lost the cell gets to pick the next letter (prevents double-cell swings)
-    q.nextTurn = other(winner);
+    // Whoever answers right keeps the pick (a point given without a named answerer keeps it in the team)
+    q.nextTurn = winner;
+    g.holderId = q.answeringTeam === winner ? q.answeringPlayerId : null;
     g.cells = g.cells.map((c) => (c.id === q.cellId ? { ...c, owner: winner } : c));
     const path = findWinningPath(g.cells, g.size, winner);
     if (path) {
@@ -400,6 +362,7 @@ function resolve(
     }
   } else {
     q.nextTurn = other(g.turn);
+    g.holderId = null;
   }
 }
 
@@ -423,9 +386,8 @@ export function openToAll(g: Game, now: number): Result {
 }
 
 /** A wrong answer or timeout: the other team may buzz next if they want; after that it is open to everyone. */
-function miss(g: Game, reason: 'wrong' | 'timeout', now: number, rosters?: OnlineRosters) {
+function miss(g: Game, reason: 'wrong' | 'timeout', now: number) {
   const q = g.q!;
-  if (rosters) q.rosters = rosters;
   const missed = q.answeringTeam!;
   g.roundStats[missed].wrong += 1;
   q.retry = q.answeringPlayerId ? { playerId: q.answeringPlayerId, at: now + RETRY_LOCK_MS } : null;
@@ -446,13 +408,7 @@ function miss(g: Game, reason: 'wrong' | 'timeout', now: number, rosters?: Onlin
 }
 
 /** Auto mode: the answering player types the answer and the server checks it with smart Arabic matching. */
-export function answer(
-  g: Game,
-  player: Contestant,
-  text: string,
-  now: number,
-  rosters?: OnlineRosters
-): Result {
+export function answer(g: Game, player: Contestant, text: string, now: number): Result {
   if (g.judging !== 'auto') return { error: 'المقدم هو اللي يحكم في هذا الوضع' };
   const q = g.q;
   if (!q || q.stage !== 'answer' || q.answeringPlayerId !== player.id) return { error: 'مو دورك تجاوب' };
@@ -464,7 +420,7 @@ export function answer(
     resolve(g, player.seat as Team, player.name, 'correct', now);
   } else {
     q.wrongGuesses.push({ name: player.name, text: typed, team: player.seat as Team });
-    miss(g, 'wrong', now, rosters);
+    miss(g, 'wrong', now);
   }
   return ok;
 }
@@ -480,8 +436,7 @@ export function judge(
   correct: boolean,
   answeredBy: Contestant | null,
   now: number,
-  team?: Team | null,
-  rosters?: OnlineRosters
+  team?: Team | null
 ): Result {
   if (g.judging !== 'host') return { error: 'الحكم تلقائي في هذا الوضع' };
   const q = g.q;
@@ -500,7 +455,7 @@ export function judge(
   if (q.stage !== 'answer') return { error: 'ما أحد يجاوب الحين' };
   if (team && team !== q.answeringTeam) return { error: 'انتهى وقتهم، الدور على الفريق الثاني' };
   remember(g, 'الحكم بخطأ', now);
-  miss(g, 'wrong', now, rosters);
+  miss(g, 'wrong', now);
   return ok;
 }
 
@@ -513,7 +468,7 @@ export function skip(g: Game, now: number): Result {
 }
 
 /** Called by the room timer when the current deadline passes. */
-export function tick(g: Game, now: number, rosters?: OnlineRosters): boolean {
+export function tick(g: Game, now: number): boolean {
   const q = g.q;
   if (g.phase !== 'question' || !q || q.deadline === null || now < q.deadline) return false;
   if (q.stage === 'buzz' && q.chance === 'second') {
@@ -523,7 +478,7 @@ export function tick(g: Game, now: number, rosters?: OnlineRosters): boolean {
     resolve(g, null, null, 'timeout', now);
   } else if (q.stage === 'answer') {
     remember(g, 'انتهاء الوقت', now);
-    miss(g, 'timeout', now, rosters);
+    miss(g, 'timeout', now);
   } else {
     // resolved: if nobody won the cell, replace its letter so the board never stalls on one letter
     if (!q.result?.winner) {
@@ -585,7 +540,6 @@ export function viewOf(g: Game | null, opts: { seesAnswer: boolean }): GameView 
           chance: q.chance,
           buzzTeam: q.buzzTeam,
           retry: q.retry,
-          cooldownPlayerIds: q.cooldownPlayerIds,
           swapVotes: q.swapVotes,
           canSwap: g.judging === 'auto' && q.stage === 'buzz' && q.chance === 'first' && !q.swapped,
         }
